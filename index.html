@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Государства Вымышленного Мира</title>
+    <script src="telegram-web-app.js"></script>
+    <style>
+        :root {
+            --bg: #0b1220;
+            --bg-soft: #121c2f;
+            --card: rgba(255, 255, 255, 0.05);
+            --card-border: rgba(255, 255, 255, 0.09);
+            --text: #eef2f8;
+            --muted: #93a1b8;
+            --gold: #e7b549;
+            --gold-soft: rgba(231, 181, 73, 0.14);
+            --radius: 18px;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        html, body {
+            min-height: 100%;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background:
+                radial-gradient(1200px 600px at 50% -10%, #1b2b4a 0%, transparent 60%),
+                radial-gradient(800px 500px at 100% 100%, #1a2c3f 0%, transparent 55%),
+                var(--bg);
+            color: var(--text);
+            line-height: 1.45;
+            padding: 16px 14px 28px;
+            display: flex;
+            justify-content: center;
+        }
+
+        .app {
+            width: 100%;
+            max-width: 480px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        /* ---------- Шапка ---------- */
+        .topbar {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 4px 2px;
+        }
+
+        .avatar {
+            width: 46px;
+            height: 46px;
+            flex: 0 0 46px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #2a3f66, #1a2944);
+            border: 2px solid var(--gold);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 18px;
+            color: var(--gold);
+            overflow: hidden;
+        }
+
+        .avatar img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .hello {
+            font-size: 16px;
+            font-weight: 700;
+        }
+
+        .userinfo {
+            font-size: 12.5px;
+            color: var(--muted);
+            margin-top: 1px;
+        }
+
+        /* ---------- Карточки ---------- */
+        .card {
+            background: var(--card);
+            border: 1px solid var(--card-border);
+            border-radius: var(--radius);
+            padding: 16px;
+            backdrop-filter: blur(6px);
+        }
+
+        .hero {
+            text-align: center;
+            padding: 22px 16px 20px;
+            background:
+                linear-gradient(180deg, rgba(231, 181, 73, 0.10), rgba(231, 181, 73, 0.02) 55%),
+                var(--card);
+        }
+
+        .crown {
+            font-size: 38px;
+            line-height: 1;
+            margin-bottom: 8px;
+            filter: drop-shadow(0 4px 14px rgba(231, 181, 73, 0.35));
+        }
+
+        .hero h1 {
+            font-size: 20px;
+            font-weight: 800;
+            letter-spacing: 0.2px;
+        }
+
+        .hero p {
+            margin-top: 6px;
+            font-size: 13.5px;
+            color: var(--muted);
+        }
+
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            margin-top: 12px;
+            padding: 5px 12px;
+            border-radius: 999px;
+            background: var(--gold-soft);
+            color: var(--gold);
+            font-size: 12.5px;
+            font-weight: 600;
+        }
+
+        /* ---------- Тизер карты ---------- */
+        .map-wrap {
+            position: relative;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid var(--card-border);
+        }
+
+        .map-grid {
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            gap: 2px;
+            background: #0a111f;
+            padding: 2px;
+        }
+
+        .tile {
+            aspect-ratio: 1 / 1;
+            border-radius: 3px;
+            opacity: 0.9;
+        }
+
+        .tile.capital {
+            background: var(--gold) !important;
+            box-shadow: 0 0 12px rgba(231, 181, 73, 0.55);
+        }
+
+        .map-overlay {
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(180deg, rgba(11, 18, 32, 0.10) 0%, rgba(11, 18, 32, 0.82) 78%);
+            display: flex;
+            align-items: flex-end;
+            justify-content: center;
+            padding: 10px 12px;
+            text-align: center;
+            font-size: 12.5px;
+            font-weight: 600;
+            color: #f4e6c3;
+        }
+
+        /* ---------- Список этапов ---------- */
+        h2 {
+            font-size: 14px;
+            font-weight: 700;
+            letter-spacing: 0.3px;
+            text-transform: uppercase;
+            color: var(--muted);
+            margin-bottom: 10px;
+        }
+
+        .steps {
+            list-style: none;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .step {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 12px;
+            background: rgba(255, 255, 255, 0.035);
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            font-size: 13.5px;
+        }
+
+        .step .num {
+            width: 24px;
+            height: 24px;
+            flex: 0 0 24px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.08);
+            color: var(--muted);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            font-weight: 700;
+        }
+
+        .step.active {
+            border-color: rgba(231, 181, 73, 0.35);
+            background: rgba(231, 181, 73, 0.08);
+        }
+
+        .step.active .num {
+            background: var(--gold);
+            color: #1a1405;
+        }
+
+        .step.done {
+            opacity: 0.75;
+        }
+
+        .step.done .num {
+            background: rgba(79, 190, 123, 0.25);
+            color: #7fe0a4;
+        }
+
+        .footer-note {
+            text-align: center;
+            font-size: 11.5px;
+            color: rgba(147, 161, 184, 0.75);
+            padding-top: 2px;
+        }
+
+        .guest-warning {
+            display: none;
+            padding: 10px 12px;
+            border-radius: 12px;
+            background: rgba(231, 181, 73, 0.12);
+            border: 1px solid rgba(231, 181, 73, 0.3);
+            color: #f0d48f;
+            font-size: 12.5px;
+            text-align: center;
+        }
+
+        .guest-warning.visible {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <div class="app">
+        <!-- Шапка -->
+        <header class="topbar">
+            <div class="avatar" id="avatar">?</div>
+            <div>
+                <div class="hello" id="greeting">Загрузка…</div>
+                <div class="userinfo" id="userinfo"></div>
+            </div>
+        </header>
+
+        <div class="guest-warning" id="guest-warning">
+            Открой эту страницу через Telegram-бота, чтобы игра увидела твой профиль.
+        </div>
+
+        <!-- Главная карточка -->
+        <section class="card hero">
+            <div class="crown">👑</div>
+            <h1>Государства Вымышленного Мира</h1>
+            <p>Строй поселение, приглашай друзей на посты министров, торгуй, заключай союзы и защищай границы.</p>
+            <div class="status-pill">🌍 Страна ещё не основана</div>
+        </section>
+
+        <!-- Тизер карты мира -->
+        <section class="card">
+            <h2>Карта мира</h2>
+            <div class="map-wrap">
+                <div class="map-grid" id="map-grid"></div>
+                <div class="map-overlay">Основание страны и выбор сектора — на следующем этапе</div>
+            </div>
+        </section>
+
+        <!-- План этапов -->
+        <section class="card">
+            <h2>Путь правителя</h2>
+            <ol class="steps">
+                <li class="step done">
+                    <span class="num">✓</span>
+                    <span>Профиль и главное меню в боте</span>
+                </li>
+                <li class="step active">
+                    <span class="num">2</span>
+                    <span>Mini-App: вход и приветствие игрока</span>
+                </li>
+                <li class="step">
+                    <span class="num">3</span>
+                    <span>Карта мира и основание страны</span>
+                </li>
+                <li class="step">
+                    <span class="num">4</span>
+                    <span>Поселение, ресурсы и постройки</span>
+                </li>
+                <li class="step">
+                    <span class="num">5</span>
+                    <span>Друзья, должности и кланы</span>
+                </li>
+                <li class="step">
+                    <span class="num">6</span>
+                    <span>Дипломатия: торговля, союзы, войны</span>
+                </li>
+            </ol>
+        </section>
+
+        <div class="footer-note">Игра работает внутри Telegram · Этап 2</div>
+    </div>
+
+    <script>
+        (function () {
+            'use strict';
+
+            // --- Telegram WebApp SDK ---
+            const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+
+            if (tg) {
+                try {
+                    tg.ready();
+                    tg.expand();
+                    if (tg.setHeaderColor) tg.setHeaderColor('#0b1220');
+                    if (tg.setBackgroundColor) tg.setBackgroundColor('#0b1220');
+                    if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+                } catch (e) {
+                    console.warn('Telegram WebApp init warning:', e);
+                }
+            }
+
+            // --- Данные игрока ---
+            const tgUser = tg && tg.initDataUnsafe ? tg.initDataUnsafe.user : null;
+
+            const avatarEl = document.getElementById('avatar');
+            const greetingEl = document.getElementById('greeting');
+            const userinfoEl = document.getElementById('userinfo');
+            const guestWarning = document.getElementById('guest-warning');
+
+            if (tgUser) {
+                const firstName = tgUser.first_name || 'Правитель';
+                const lastName = tgUser.last_name ? ' ' + tgUser.last_name : '';
+                const fullName = firstName + lastName;
+                const username = tgUser.username ? '@' + tgUser.username : 'без username';
+
+                greetingEl.textContent = 'Привет, ' + firstName + '!';
+                userinfoEl.textContent = username + ' · ID ' + tgUser.id;
+
+                if (tgUser.photo_url) {
+                    const img = document.createElement('img');
+                    img.src = tgUser.photo_url;
+                    img.alt = firstName;
+                    avatarEl.textContent = '';
+                    avatarEl.appendChild(img);
+                } else {
+                    avatarEl.textContent = fullName.trim().charAt(0).toUpperCase();
+                }
+            } else {
+                // Открыто вне Telegram — показываем заглушку для локальной проверки вёрстки
+                greetingEl.textContent = 'Привет, Гость!';
+                userinfoEl.textContent = 'Локальный просмотр (не из Telegram)';
+                avatarEl.textContent = 'Г';
+                guestWarning.classList.add('visible');
+            }
+
+            // --- Декоративная карта-тизер ---
+            const terrain = ['#2e6b3e', '#3b7a4a', '#2b5d8a', '#8c6d3f', '#56616e', '#2f6b3a'];
+            let seed = 7;
+            function rnd() {
+                seed = (seed * 9301 + 49297) % 233280;
+                return seed / 233280;
+            }
+
+            const grid = document.getElementById('map-grid');
+            const TOTAL_TILES = 48;
+            const CAPITAL_INDEX = 20;
+
+            for (let i = 0; i < TOTAL_TILES; i++) {
+                const tile = document.createElement('div');
+                tile.className = 'tile' + (i === CAPITAL_INDEX ? ' capital' : '');
+                if (i !== CAPITAL_INDEX) {
+                    tile.style.background = terrain[Math.floor(rnd() * terrain.length)];
+                }
+                grid.appendChild(tile);
+            }
+        })();
+    </script>
+</body>
+</html>
