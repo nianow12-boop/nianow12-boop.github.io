@@ -31,6 +31,15 @@
         foundDraft: null,
         founding: false,
         selectedPlot: null,
+        buildPick: null,
+        plotBusy: false,
+        demolishAsk: false,
+        buildings: {},
+        serverOffset: 0,
+        pollTimer: null,
+        clockTimer: null,
+        pollBusy: false,
+        buildDoneKey: null,
         worldSeen: false,
         refreshSeq: 0,
         toastTimer: null,
@@ -110,6 +119,7 @@
     // ---------- Загрузка и ошибки ----------
 
     function showLoading(sub) {
+        stopSectorTimers();
         state.screen = "loading";
         els.screenError.classList.add("hidden");
         els.screenLoading.classList.remove("hidden");
@@ -121,6 +131,7 @@
     }
 
     function showError(title, text) {
+        stopSectorTimers();
         state.screen = "error";
         els.screenLoading.classList.add("hidden");
         els.screenError.classList.remove("hidden");
@@ -168,6 +179,17 @@
     function applyView(data) {
         state.view = data;
         state.me = data.me || null;
+        if (data && Number.isFinite(data.server_now)) {
+            state.serverOffset = data.server_now - Date.now();
+        }
+        const map = {};
+        const list = data && data.world && Array.isArray(data.world.buildings) ? data.world.buildings : [];
+        list.forEach((b) => { if (b && b.id) map[b.id] = b; });
+        state.buildings = map;
+    }
+
+    function serverNow() {
+        return Date.now() + state.serverOffset;
     }
 
     function worldPayload() {
@@ -218,6 +240,102 @@
             if (cur) return cur;
         }
         return me.sectors[0];
+    }
+
+    function activeSectorDetails() {
+        const me = state.me;
+        if (!me || !me.country || !Array.isArray(me.sectors) || !me.sectors.length) return null;
+        if (state.activeSectorKey) {
+            const cur = me.sectors.find((s) => G.cellKey(s.q, s.r) === state.activeSectorKey);
+            if (cur) return cur;
+        }
+        return me.sectors[0];
+    }
+
+    // ---------- Экономика: каталог, форматирование ----------
+
+    function catalogList() {
+        const w = state.view && state.view.world;
+        return w && Array.isArray(w.buildings) ? w.buildings : [];
+    }
+
+    function buildingDef(id) {
+        return id && state.buildings ? state.buildings[id] || null : null;
+    }
+
+    function resMeta(key) {
+        return (Game.RES_BY_KEY && Game.RES_BY_KEY[key]) ||
+            { key: key, name: key, short: key, gen: key, icon: "info", color: "#ffd76a" };
+    }
+
+    function fmtAmount(v) {
+        const n = Number(v) || 0;
+        if (Math.abs(n - Math.round(n)) < 0.005) return String(Math.round(n));
+        return n.toFixed(2).replace(/0+$/, "").replace(/\.$/, "");
+    }
+
+    function fmtRate(v) {
+        const n = Number(v) || 0;
+        if (Math.abs(n) < 0.005) return "0";
+        return (n > 0 ? "+" : "−") + fmtAmount(Math.abs(n));
+    }
+
+    function fmtCountdown(ms) {
+        const total = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+        const m = Math.floor(total / 60);
+        const s = total % 60;
+        return m + ":" + (s < 10 ? "0" : "") + s;
+    }
+
+    function plural(n, one, few, many) {
+        const a = Math.abs(n) % 100;
+        const b = a % 10;
+        if (a > 10 && a < 20) return many;
+        if (b === 1) return one;
+        if (b >= 2 && b <= 4) return few;
+        return many;
+    }
+
+    function costText(cost) {
+        return Object.keys(cost || {})
+            .map((key) => fmtAmount(cost[key]) + " " + resMeta(key).gen)
+            .join(", ");
+    }
+
+    function missingText(resources, cost) {
+        const out = [];
+        Object.keys(cost || {}).forEach((key) => {
+            const have = Number(resources && resources[key]) || 0;
+            const need = Number(cost[key]) || 0;
+            if (have + 1e-9 < need) out.push(Math.ceil(need - have) + " " + resMeta(key).gen);
+        });
+        return out.join(", ");
+    }
+
+    function refundText(cost) {
+        const out = [];
+        Object.keys(cost || {}).forEach((key) => {
+            const back = Math.floor((Number(cost[key]) || 0) * 0.5 + 1e-9);
+            if (back > 0) out.push(fmtAmount(back) + " " + resMeta(key).gen);
+        });
+        return out.length ? out.join(", ") : "ничего";
+    }
+
+    function effectText(def) {
+        const parts = [];
+        Object.keys(def.produces || {}).forEach((key) => {
+            parts.push(fmtRate(def.produces[key]) + " " + resMeta(key).gen + "/ч");
+        });
+        Object.keys(def.upkeep || {}).forEach((key) => {
+            parts.push(fmtRate(-Math.abs(def.upkeep[key])) + " " + resMeta(key).gen + "/ч");
+        });
+        if (def.pop_cap) parts.push("+" + def.pop_cap + " к лимиту жителей");
+        if (def.workers > 0) {
+            parts.push(def.workers + " " + plural(def.workers, "работник", "работника", "работников"));
+        } else {
+            parts.push("без работников");
+        }
+        return parts.join(" · ");
     }
 
     function setHudWorld() {
@@ -283,6 +401,7 @@
 
     function showWorld(opts) {
         const o = opts || {};
+        stopSectorTimers();
         closeSheet();
         clearPlotSelection();
         state.screen = "world";
@@ -310,8 +429,7 @@
         try {
             const data = await api.getWorld(state.auth.initData);
             if (seq !== state.refreshSeq) return;
-            state.view = data;
-            state.me = data.me || (state.auth.source === "anonymous" ? null : state.me);
+            applyView(data);
             if (state.screen === "world") {
                 state.worldScene.refreshData(worldPayload());
                 setHudWorld();
@@ -389,61 +507,336 @@
         els.canvas.setAttribute("aria-label", "Сектор " + me.country.name);
         setHudSector(details, me.country);
         renderResourceBar(details);
-        state.sectorScene.enter(details, me.country, { vw: state.vw, vh: state.vh });
+        state.sectorScene.enter(details, me.country, { vw: state.vw, vh: state.vh, buildings: state.buildings });
         Game.Assets.ensureSector(details.biome);
         syncBackButton();
+        startSectorTimers();
         void opts;
     }
 
-    function renderResourceBar(sector) {
-        const res = sector.resources || {};
-        const chip = (icon, short, title, value, color) =>
-            '<span class="res-chip" title="' + esc(title) + '">' +
-            '<span class="res-ico" style="--rc:' + color + '">' + Icons(icon, 14) + "</span>" +
-            '<span class="res-name">' + esc(short) + "</span><b>" + esc(Number(value || 0).toLocaleString("ru-RU")) + "</b></span>";
-        const html = Game.RESOURCES.map((r) => chip(r.icon, r.short, r.name, res[r.key], r.color));
-        html.push(chip("users", "население", "Население", sector.population, "#f0c987"));
-        els.resourceBar.innerHTML = html.join("");
+    // ---------- Таймеры и тихое обновление сектора ----------
+
+    function stopSectorTimers() {
+        if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+        if (state.clockTimer) { clearInterval(state.clockTimer); state.clockTimer = null; }
+        state.pollBusy = false;
     }
 
-    function handlePlotTap(info) {
-        state.selectedPlot = info.num;
-        state.sectorScene.setSelected(info.num);
-        const isCapital = info.num === Game.CAPITAL_PLOT && info.building === "capital";
-        let kicker = "Участок №" + info.num;
-        let title;
-        let text;
-        let note;
-        let noteIcon = "info";
-        if (isCapital) {
-            title = "Столица";
-            text = "Сердце твоего государства. Здесь стоит ратуша и живёт базовое население — с него начинается развитие сектора.";
-            note = "Строительство и улучшения появятся на следующем этапе игры.";
-        } else if (info.open) {
-            title = "Свободный участок";
-            text = "Открытая земля для застройки. Каждый участок вмещает одно здание.";
-            note = "Выбор и постройка зданий — следующий этап игры.";
-        } else {
-            title = "Под дымкой";
-            noteIcon = "lock";
-            text = "Участок внешнего кольца. Сейчас он скрыт лёгкой дымкой и ещё не открыт для застройки.";
-            note = "Участки открываются по мере роста и развития страны (правила ещё в разработке).";
+    function startSectorTimers() {
+        stopSectorTimers();
+        state.pollTimer = setInterval(() => { refreshSectorSilent(); }, 15000);
+        state.clockTimer = setInterval(() => { tickSectorClock(); }, 1000);
+    }
+
+    function applySectorData(sec, opts) {
+        if (!sec) return;
+        const o = opts || {};
+        const country = state.me && state.me.country ? state.me.country : null;
+        state.sectorScene.setData(sec, country, state.buildings);
+        renderResourceBar(sec);
+        if (state.selectedPlot != null) {
+            renderPlotCard({ animate: false, resetScroll: !!o.resetScroll });
         }
+    }
+
+    async function refreshSectorSilent(force) {
+        if (state.screen !== "sector") return;
+        if (state.pollBusy && !force) return;
+        const token = (state.pollToken || 0) + 1;
+        state.pollToken = token;
+        state.pollBusy = true;
+        const seq = ++state.refreshSeq;
+        try {
+            const data = await api.getWorld(state.auth.initData);
+            if (seq !== state.refreshSeq) return;
+            applyView(data);
+            if (state.screen === "sector") {
+                const sec = activeSectorDetails();
+                if (sec) applySectorData(sec);
+            }
+        } catch (err) {
+            // тихое обновление: на экране остаются последние данные
+        } finally {
+            if (state.pollToken === token) state.pollBusy = false;
+        }
+    }
+
+    function tickSectorClock() {
+        if (state.screen !== "sector" || state.selectedPlot == null) return;
+        if (els.plotCard.classList.contains("hidden")) return;
+        const sec = activeSectorDetails();
+        if (!sec) return;
+        const entry = sec.plots && sec.plots[String(state.selectedPlot)];
+        if (!entry || entry.status !== "building" || !Number.isFinite(entry.finishes_at)) return;
+        const now = serverNow();
+        const remaining = entry.finishes_at - now;
+        const started = Number(entry.started_at) || now;
+        const total = Math.max(1, entry.finishes_at - started);
+        const pct = G.clamp((now - started) / total, 0, 1) * 100;
+        const timeEl = els.plotBody.querySelector(".js-build-time");
+        const fillEl = els.plotBody.querySelector(".js-build-fill");
+        if (timeEl) timeEl.textContent = fmtCountdown(remaining);
+        if (fillEl) fillEl.style.width = pct.toFixed(1) + "%";
+        const doneKey = state.activeSectorKey + ":" + state.selectedPlot + ":" + entry.finishes_at;
+        if (remaining <= 0 && state.buildDoneKey !== doneKey) {
+            state.buildDoneKey = doneKey;
+            refreshSectorSilent(true);
+        }
+    }
+
+    function renderResourceBar(sector) {
+        if (!sector) return;
+        const res = sector.resources || {};
+        const rates = (sector.rates && sector.rates.net) || {};
+        const scrollLeft = els.resourceBar.scrollLeft;
+        const chip = (icon, name, value, sub, subClass, color, title) =>
+            '<span class="res-chip" title="' + esc(title) + '">' +
+            '<span class="res-ico" style="--rc:' + color + '">' + Icons(icon, 14) + "</span>" +
+            '<span class="res-text"><span class="res-top"><span class="res-name">' + esc(name) + "</span><b>" + esc(value) + "</b></span>" +
+            (sub ? '<span class="res-sub ' + subClass + '">' + esc(sub) + "</span>" : "") +
+            "</span></span>";
+        const html = Game.RESOURCES.map((r) => {
+            const rate = Number(rates[r.key]) || 0;
+            let sub = "";
+            let cls = "";
+            if (Math.abs(rate) >= 0.005) {
+                sub = fmtRate(rate) + "/ч";
+                cls = rate > 0 ? "up" : "down";
+            }
+            return chip(r.icon, r.short, fmtAmount(res[r.key]), sub, cls, r.color, r.name);
+        });
+        const pop = sector.population || { current: 0, cap: 0 };
+        let psub = "";
+        let pcls = "";
+        if (pop.starving) { psub = "голод"; pcls = "down"; }
+        else if (pop.growth_minutes_left != null) { psub = "рост " + pop.growth_minutes_left + " мин"; pcls = "up"; }
+        else if (pop.current >= pop.cap) { psub = "лимит"; pcls = "warn"; }
+        html.push(chip("users", "население", pop.current + "/" + pop.cap, psub, pcls, "#f0c987", "Население: жители / лимит"));
+        els.resourceBar.innerHTML = html.join("");
+        els.resourceBar.scrollLeft = scrollLeft;
+    }
+
+    // ---------- Карточка участка ----------
+
+    function statusPill(entry) {
+        if (entry.state === "ok") return '<div class="plot-status ok"><i></i>Работает</div>';
+        if (entry.state === "no_worker") return '<div class="plot-status warn"><i></i>Простаивает: нет работника</div>';
+        if (entry.state === "starving") return '<div class="plot-status bad"><i></i>Остановлено: голод</div>';
+        return '<div class="plot-status building"><i></i>Строится</div>';
+    }
+
+    function buildingFactsHtml(def, active) {
+        const rows = [];
+        Object.keys(def.produces || {}).forEach((key) => {
+            const meta = resMeta(key);
+            rows.push('<div class="pf-row' + (active ? "" : " off") + '"><span class="pf-ico" style="--pc:' + meta.color + '">' + Icons(meta.icon, 14) +
+                "</span><span><b>" + esc(fmtRate(def.produces[key]) + " " + meta.gen + "/ч") + "</b></span></div>");
+        });
+        if (def.pop_cap) {
+            rows.push('<div class="pf-row"><span class="pf-ico" style="--pc:#f0c987">' + Icons("users", 14) +
+                "</span><span><b>+" + esc(String(def.pop_cap)) + " к лимиту жителей</b></span></div>");
+        }
+        Object.keys(def.upkeep || {}).forEach((key) => {
+            const meta = resMeta(key);
+            rows.push('<div class="pf-row' + (active ? "" : " off") + '"><span class="pf-ico" style="--pc:' + meta.color + '">' + Icons(meta.icon, 14) +
+                "</span><span><b>" + esc(fmtRate(-Math.abs(def.upkeep[key])) + " " + meta.gen + "/ч") + '</b> <span class="pf-sub">— содержание</span></span></div>');
+        });
+        rows.push('<div class="pf-row"><span class="pf-ico" style="--pc:#9fb4c9">' + Icons("users", 14) + "</span><span>" +
+            (def.workers > 0 ? "Нужно работников: <b>" + esc(String(def.workers)) + "</b>" : "Работники <b>не нужны</b>") + "</span></div>");
+        return '<div class="plot-facts">' + rows.join("") + "</div>";
+    }
+
+    function demolishHtml(def, entry) {
+        const refund = refundText(def.cost);
+        if (!state.demolishAsk) {
+            return '<div class="plot-danger"><button class="btn btn-danger-ghost" id="demolish-ask" type="button"' + (state.plotBusy ? " disabled" : "") + ">" +
+                Icons("trash", 16) + "<span>Снести здание</span></button>" +
+                '<div class="plot-danger-hint">Вернём ' + esc(refund) + " · 50 % стоимости</div></div>";
+        }
+        return '<div class="plot-danger confirm"><div class="pdc-text">Снести «' + esc(def.name) + "»? " +
+            (entry.status !== "built" ? "Стройка отменится. " : "") +
+            "Вернём: <b>" + esc(refund) + "</b> (50 %).</div>" +
+            '<div class="pdc-actions"><button class="btn btn-ghost" id="demolish-cancel" type="button"' + (state.plotBusy ? " disabled" : "") + ">Отмена</button>" +
+            '<button class="btn btn-danger" id="demolish-confirm" type="button"' + (state.plotBusy ? " disabled" : "") + ">" +
+            (state.plotBusy ? '<span class="spinner"></span>Сносим…' : "Снести") + "</button></div></div>";
+    }
+
+    function buildOptionHtml(def, resources) {
+        const lack = missingText(resources, def.cost);
+        const sel = state.buildPick === def.id;
+        return '<button type="button" class="build-opt' + (sel ? " selected" : "") + '" data-build="' + esc(def.id) +
+            '" role="radio" aria-checked="' + (sel ? "true" : "false") + '"' + (lack ? " disabled" : "") + ">" +
+            '<span class="build-ico" style="--bc:' + esc(def.color) + '">' + Icons(def.icon, 22) + "</span>" +
+            '<span class="build-main"><span class="build-name">' + esc(def.name) + "</span>" +
+            '<span class="build-eff">' + esc(effectText(def)) + "</span>" +
+            '<span class="build-meta">' + esc(costText(def.cost) + " · " + def.time_sec + " с") + "</span>" +
+            (lack ? '<span class="build-lack">Не хватает: ' + esc(lack) + "</span>" : "") +
+            "</span>" +
+            '<span class="build-radio" aria-hidden="true"></span></button>';
+    }
+
+    function emptyPlotBody(sec) {
+        const list = catalogList();
+        if (!list.length) {
+            return '<div class="plot-hint warn"><span class="ph-ico">' + Icons("info", 15) +
+                "</span><span>Не удалось загрузить список зданий. Обнови экран.</span></div>";
+        }
+        const rows = list.map((def) => buildOptionHtml(def, sec.resources || {})).join("");
+        const pick = state.buildPick ? buildingDef(state.buildPick) : null;
+        let lack = "";
+        let line;
+        if (!pick) {
+            line = "Выбери здание из списка";
+        } else {
+            lack = missingText(sec.resources || {}, pick.cost);
+            if (lack) line = '<span class="lack">Не хватает: ' + esc(lack) + "</span>";
+            else line = "<b>" + esc(pick.name) + "</b> · " + esc(costText(pick.cost) + " · " + pick.time_sec + " с");
+        }
+        const can = !!pick && !lack && !state.plotBusy;
+        return '<div class="build-list" role="radiogroup" aria-label="Здания">' + rows + "</div>" +
+            '<div class="build-action"><div class="build-pick-line">' + line + "</div>" +
+            '<button class="btn btn-primary btn-wide" id="build-submit" type="button"' + (can ? "" : " disabled") + ">" +
+            (state.plotBusy ? '<span class="spinner"></span>Строим…' : "Построить") + "</button></div>";
+    }
+
+    function lockedPlotBody(sec, num) {
+        const w = state.view && state.view.world;
+        const econ = (w && w.economy) || {};
+        const pop = sec.population || { cap: 0 };
+        const exp = (econ.expansions || []).find((e) => Array.isArray(e.plots) && e.plots.indexOf(num) !== -1);
+        if (!exp) {
+            return '<div class="plot-unlock"><div class="pu-text">Участок откроется, когда вырастет лимит жителей сектора.</div></div>';
+        }
+        const cur = Number(pop.cap) || 0;
+        const needHouses = Math.max(0, Math.ceil((exp.cap - cur) / 2));
+        return '<div class="plot-unlock"><div class="pu-head">' + Icons("lock", 15) +
+            "<span>Откроется при лимите жителей <b>" + esc(String(exp.cap)) + "</b></span></div>" +
+            '<div class="pu-text">Сейчас лимит: ' + esc(String(cur)) + ". Каждый построенный дом добавляет +2 к лимиту" +
+            (needHouses > 0 ? " — нужно ещё " + needHouses + " " + plural(needHouses, "дом", "дома", "домов") : "") + ".</div></div>";
+    }
+
+    function renderPlotCard(opts) {
+        const o = opts || {};
+        if (state.selectedPlot == null) return;
+        const sec = activeSectorDetails();
+        if (!sec) return;
+        const num = state.selectedPlot;
+        const entry = (sec.plots && sec.plots[String(num)]) || null;
+        const open = Array.isArray(sec.open_plots) && sec.open_plots.indexOf(num) !== -1;
+        const prevScroll = els.plotBody ? els.plotBody.scrollTop : 0;
+        let kicker = "Участок №" + num;
+        let title = "";
+        let text = "";
+        let note = "";
+        let noteIcon = "info";
+        let body = "";
+        let cls = "plot-body";
+
+        if (entry && entry.building === "capital") {
+            kicker += " · центр сектора";
+            title = "Столица";
+            const w = state.view && state.view.world;
+            const econ = (w && w.economy) || {};
+            const capitalFood = econ.capital_food_per_hour != null ? econ.capital_food_per_hour : 5;
+            const basePop = econ.base_pop != null ? econ.base_pop : 2;
+            text = "Сердце государства: здесь стоит ратуша и живут первые жители. Столица всегда собирает провизию для страны и не требует работников.";
+            body = '<div class="plot-facts">' +
+                '<div class="pf-row"><span class="pf-ico" style="--pc:#8fe08f">' + Icons("food", 14) + "</span><span><b>" +
+                esc(fmtRate(capitalFood) + " еды/ч") + '</b> <span class="pf-sub">— собирательство, работает даже при голоде</span></span></div>' +
+                '<div class="pf-row"><span class="pf-ico" style="--pc:#f0c987">' + Icons("users", 14) + "</span><span>Базовое население: <b>" +
+                esc(String(basePop)) + " жителя</b></span></div>" +
+                '<div class="pf-row"><span class="pf-ico" style="--pc:#ffd76a">' + Icons("info", 14) + "</span><span>Каждый житель съедает <b>1 еду/ч</b></span></div>" +
+                "</div>";
+            note = "Столицу нельзя снести или перестроить.";
+            noteIcon = "lock";
+        } else if (!open) {
+            title = "Под дымкой";
+            text = "Участок внешнего кольца скрыт дымкой и ещё не открыт для застройки.";
+            body = lockedPlotBody(sec, num);
+            note = "Открытые участки не закрываются.";
+            noteIcon = "lock";
+        } else if (!entry) {
+            kicker += " · свободен";
+            title = "Свободный участок";
+            text = "Выбери здание. Стоимость спишется сразу, а работать постройка начнёт после завершения стройки.";
+            body = emptyPlotBody(sec);
+            cls += " has-build-list";
+        } else {
+            const def = buildingDef(entry.building);
+            if (!def) {
+                title = "Постройка";
+                text = "Не удалось загрузить описание здания. Обнови экран.";
+            } else if (entry.status === "building") {
+                kicker += " · строится";
+                title = def.name;
+                text = def.desc;
+                const now = serverNow();
+                const started = Number(entry.started_at) || now;
+                const finishes = Number(entry.finishes_at) || now;
+                const remaining = Math.max(0, finishes - now);
+                const total = Math.max(1, finishes - started);
+                const pct = G.clamp((now - started) / total, 0, 1) * 100;
+                body = '<div class="build-progress"><div class="bp-row"><span class="bp-label">Осталось</span><b class="bp-time js-build-time">' +
+                    esc(fmtCountdown(remaining)) + '</b></div><div class="bp-bar"><i class="js-build-fill" style="width:' + pct.toFixed(1) + '%"></i></div>' +
+                    '<div class="bp-note">После завершения: ' + esc(effectText(def)) + ".</div></div>" +
+                    buildingFactsHtml(def, true) + demolishHtml(def, entry);
+            } else {
+                kicker += " · построено";
+                title = def.name;
+                text = def.desc;
+                const active = entry.state === "ok";
+                body = statusPill(entry) + buildingFactsHtml(def, active);
+                if (entry.state === "no_worker") {
+                    body += '<div class="plot-hint warn"><span class="ph-ico">' + Icons("info", 15) +
+                        "</span><span>Сейчас здание не производит: все жители заняты. Жители сами занимают рабочие места в порядке постройки — освободи работника или дождись нового жителя.</span></div>";
+                } else if (entry.state === "starving") {
+                    body += '<div class="plot-hint bad"><span class="ph-ico">' + Icons("info", 15) +
+                        "</span><span>Жители голодают — обычные здания остановлены. Столица продолжает собирать провизию; когда еды хватит на всех, работа возобновится.</span></div>";
+                }
+                body += demolishHtml(def, entry);
+            }
+        }
+
         els.plotKicker.textContent = kicker;
         els.plotTitle.textContent = title;
         els.plotText.textContent = text;
-        els.plotNote.innerHTML = '<span class="pn-ico">' + Icons(noteIcon, 15) + "</span><span>" + esc(note) + "</span>";
-        els.plotNote.classList.remove("hidden");
+        els.plotBody.className = cls;
+        els.plotBody.innerHTML = body;
+        if (note) {
+            els.plotNote.innerHTML = '<span class="pn-ico">' + Icons(noteIcon, 15) + "</span><span>" + esc(note) + "</span>";
+            els.plotNote.classList.remove("hidden");
+        } else {
+            els.plotNote.innerHTML = "";
+            els.plotNote.classList.add("hidden");
+        }
+        if (o.animate) {
+            els.plotCard.style.animation = "none";
+            void els.plotCard.offsetWidth;
+            els.plotCard.style.animation = "";
+        }
+        els.plotBody.scrollTop = o.animate || o.resetScroll ? 0 : prevScroll;
+    }
+
+    function handlePlotTap(info) {
+        if (!info) return;
+        if (state.selectedPlot !== info.num) {
+            state.buildPick = null;
+            state.demolishAsk = false;
+            state.buildDoneKey = null;
+        }
+        state.selectedPlot = info.num;
+        state.sectorScene.setSelected(info.num);
         els.zoomControls.classList.add("hidden");
         els.plotCard.classList.remove("hidden");
-        els.plotCard.style.animation = "none";
-        void els.plotCard.offsetWidth;
-        els.plotCard.style.animation = "";
+        renderPlotCard({ animate: true });
         syncBackButton();
     }
 
     function clearPlotSelection() {
         state.selectedPlot = null;
+        state.buildPick = null;
+        state.demolishAsk = false;
+        state.buildDoneKey = null;
         if (state.sectorScene) state.sectorScene.setSelected(null);
         if (els.plotCard) els.plotCard.classList.add("hidden");
         if (els.zoomControls && state.screen === "sector") els.zoomControls.classList.remove("hidden");
@@ -452,6 +845,74 @@
 
     function handleSectorBgTap() {
         if (state.selectedPlot != null) clearPlotSelection();
+    }
+
+    function onBuildPick(id) {
+        if (state.plotBusy) return;
+        if (!buildingDef(id)) return;
+        state.buildPick = id;
+        state.demolishAsk = false;
+        renderPlotCard({ animate: false });
+    }
+
+    async function submitBuild() {
+        if (state.plotBusy) return;
+        const sec = activeSectorDetails();
+        const plot = state.selectedPlot;
+        const id = state.buildPick;
+        const def = id ? buildingDef(id) : null;
+        if (!sec || plot == null || !def) return;
+        state.plotBusy = true;
+        state.refreshSeq += 1;
+        renderPlotCard({ animate: false });
+        let res;
+        try {
+            res = await api.build(state.auth.initData, { q: sec.q, r: sec.r, plot: plot, building: id });
+        } catch (err) {
+            state.plotBusy = false;
+            toast((err && err.message) || "Не удалось начать стройку. Попробуй ещё раз.", "error");
+            if (state.screen === "sector" && state.selectedPlot === plot) renderPlotCard({ animate: false });
+            if (err && err.status && err.status !== 401 && err.status !== 500) refreshSectorSilent();
+            return;
+        }
+        applyView(res);
+        state.plotBusy = false;
+        state.buildPick = null;
+        state.demolishAsk = false;
+        state.buildDoneKey = null;
+        applySectorData(activeSectorDetails(), { resetScroll: true });
+        toast("Стройка начата: «" + def.name + "».", "success");
+    }
+
+    async function submitDemolish() {
+        if (state.plotBusy) return;
+        const sec = activeSectorDetails();
+        const plot = state.selectedPlot;
+        if (!sec || plot == null) return;
+        const entry = sec.plots && sec.plots[String(plot)];
+        if (!entry || entry.building === "capital") return;
+        const def = buildingDef(entry.building);
+        state.plotBusy = true;
+        state.refreshSeq += 1;
+        renderPlotCard({ animate: false });
+        let res;
+        try {
+            res = await api.demolish(state.auth.initData, { q: sec.q, r: sec.r, plot: plot });
+        } catch (err) {
+            state.plotBusy = false;
+            toast((err && err.message) || "Не удалось снести здание. Попробуй ещё раз.", "error");
+            if (state.screen === "sector" && state.selectedPlot === plot) renderPlotCard({ animate: false });
+            if (err && err.status && err.status !== 401 && err.status !== 500) refreshSectorSilent();
+            return;
+        }
+        applyView(res);
+        state.plotBusy = false;
+        state.demolishAsk = false;
+        state.buildPick = null;
+        state.buildDoneKey = null;
+        applySectorData(activeSectorDetails(), { resetScroll: true });
+        const refund = res && res.refund && Object.keys(res.refund).length ? costText(res.refund) : "без возврата";
+        toast("Снесено: «" + (def ? def.name : "Здание") + "». Возврат: " + refund + ".", "success");
     }
 
     function goWorld() {
@@ -765,6 +1226,25 @@
         });
         els.btnToWorld.addEventListener("click", goWorld);
         els.plotClose.addEventListener("click", clearPlotSelection);
+        els.plotCard.addEventListener("click", (e) => {
+            const t = e.target;
+            if (!t || typeof t.closest !== "function") return;
+            const opt = t.closest("[data-build]");
+            if (opt) {
+                if (!opt.disabled) onBuildPick(opt.getAttribute("data-build"));
+                return;
+            }
+            if (t.closest("#build-submit")) { submitBuild(); return; }
+            if (t.closest("#demolish-ask")) {
+                if (!state.plotBusy) { state.demolishAsk = true; renderPlotCard({ animate: false }); }
+                return;
+            }
+            if (t.closest("#demolish-cancel")) {
+                if (!state.plotBusy) { state.demolishAsk = false; renderPlotCard({ animate: false }); }
+                return;
+            }
+            if (t.closest("#demolish-confirm")) { submitDemolish(); return; }
+        });
 
         els.sheetClose.addEventListener("click", () => closeSheet());
         els.overlay.addEventListener("click", (e) => {
@@ -796,7 +1276,9 @@
         root.addEventListener("resize", resizeCanvas);
         if (root.visualViewport) root.visualViewport.addEventListener("resize", resizeCanvas);
         document.addEventListener("visibilitychange", () => {
-            if (!document.hidden && state.screen === "world") refreshWorldSilent();
+            if (document.hidden) return;
+            if (state.screen === "world") refreshWorldSilent();
+            else if (state.screen === "sector") refreshSectorSilent();
         });
     }
 
@@ -861,6 +1343,7 @@
             plotKicker: $("plot-kicker"),
             plotTitle: $("plot-title"),
             plotText: $("plot-text"),
+            plotBody: $("plot-body"),
             plotNote: $("plot-note"),
             plotClose: $("plot-close"),
             overlay: $("overlay"),
@@ -887,6 +1370,7 @@
             onSectorPlotTap: handlePlotTap,
             onSectorBackgroundTap: handleSectorBgTap,
         });
+        state.sectorScene.setClock(serverNow);
 
         Game.attachControls(els.canvas, () => {
             if (state.screen === "world") return state.worldScene;

@@ -35,6 +35,8 @@
         let sector = null;
         let country = null;
         let selectedPlot = null;
+        let catalog = {}; // каталог зданий из мира (цвета, иконки)
+        let clock = function () { return Date.now(); };
         let fitCam = { x: 1024, y: 1020, zoom: 0.22 };
         const view = { vw: 390, vh: 780 };
         const t0 = performance.now();
@@ -86,6 +88,12 @@
             return f;
         }
 
+        function setData(sectorData, countryData, catalogData) {
+            sector = sectorData;
+            country = countryData || null;
+            if (catalogData) catalog = catalogData;
+        }
+
         function enter(sectorData, countryData, vp) {
             sector = sectorData;
             country = countryData || null;
@@ -93,9 +101,14 @@
             if (vp) {
                 view.vw = vp.vw;
                 view.vh = vp.vh;
+                if (vp.buildings) catalog = vp.buildings;
             }
             const f = applyBounds();
             camera.set(f.cam.x, f.cam.y, f.zoom);
+        }
+
+        function setClock(fn) {
+            if (typeof fn === "function") clock = fn;
         }
 
         function resize(vw, vh) {
@@ -213,12 +226,86 @@
             ctx.stroke();
         }
 
+        function fmtRemain(ms) {
+            const total = Math.max(0, Math.ceil(ms / 1000));
+            const m = Math.floor(total / 60);
+            const s = total % 60;
+            return m + ":" + (s < 10 ? "0" : "") + s;
+        }
+
+        // Бейдж здания на участке: готовая постройка (иконка, цвет, статус)
+        // или стройка (иконка приглушена, кольцо прогресса по времени).
+        function drawBuildingBadge(ctx, bx, by, R, def, entry, nowMs) {
+            const constructing = entry.status !== "built";
+            const color = def.color || "#ffd76a";
+            const active = !constructing && entry.working !== false;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(bx, by, R, 0, Math.PI * 2);
+            const glow = ctx.createRadialGradient(bx, by, R * 0.55, bx, by, R * 1.95);
+            glow.addColorStop(0, G.hexToRgba(color, constructing ? 0.1 : active ? 0.24 : 0.1));
+            glow.addColorStop(1, G.hexToRgba(color, 0));
+            ctx.fillStyle = glow;
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.arc(bx, by, R, 0, Math.PI * 2);
+            ctx.fillStyle = constructing ? "rgba(8,20,31,0.8)" : "rgba(8,20,31,0.9)";
+            ctx.fill();
+
+            if (constructing) {
+                ctx.lineWidth = Math.max(1.7, R * 0.13);
+                ctx.strokeStyle = "rgba(170,205,225,0.28)";
+                ctx.stroke();
+                const started = Number(entry.started_at) || 0;
+                const finishes = Number(entry.finishes_at) || started;
+                const total = Math.max(1, finishes - started);
+                const progress = G.clamp((nowMs - started) / total, 0, 1);
+                if (progress > 0) {
+                    ctx.beginPath();
+                    ctx.arc(bx, by, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+                    ctx.strokeStyle = "#ffd76a";
+                    ctx.lineCap = "round";
+                    ctx.stroke();
+                }
+                Game.drawGlyph(ctx, def.icon, bx, by - R * 0.02, R * 1.86, "rgba(214,232,244,0.6)");
+                ctx.restore();
+                return;
+            }
+
+            ctx.lineWidth = Math.max(1.7, R * 0.12);
+            ctx.strokeStyle = G.hexToRgba(color, active ? 0.95 : 0.55);
+            ctx.stroke();
+            Game.drawGlyph(ctx, def.icon, bx, by - R * 0.02, R * 1.86, active ? color : G.hexToRgba(color, 0.58));
+
+            if (entry.state === "no_worker" || entry.state === "starving") {
+                const c = entry.state === "starving" ? "#ff7b6b" : "#ffb347";
+                const dx = bx + R * 0.78;
+                const dy = by - R * 0.78;
+                const dr = Math.max(4.6, R * 0.37);
+                ctx.beginPath();
+                ctx.arc(dx, dy, dr, 0, Math.PI * 2);
+                ctx.fillStyle = c;
+                ctx.fill();
+                ctx.lineWidth = Math.max(1.2, dr * 0.28);
+                ctx.strokeStyle = "rgba(8,20,31,0.92)";
+                ctx.stroke();
+                ctx.fillStyle = "#1b1206";
+                ctx.font = "800 " + Math.round(dr * 1.5) + 'px system-ui, -apple-system, "Segoe UI", sans-serif';
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText("!", dx, dy + dr * 0.05);
+            }
+            ctx.restore();
+        }
+
         function render(ctx, vw, vh, now) {
             view.vw = vw;
             view.vh = vh;
             camera.update(now);
             ctx.clearRect(0, 0, vw, vh);
             if (!sector) return;
+            const nowMs = clock();
 
             const cam = camera;
             const z = cam.zoom;
@@ -325,7 +412,30 @@
                     continue;
                 }
                 const label = String(p.num);
-                if (isOpen) {
+                const def = isOpen && b && building && building !== "capital" ? catalog[building] : null;
+                if (isOpen && b && def) {
+                    const R = G.clamp(44 * z * 1.45, 13, 27);
+                    const by = pcy - halfH * 0.14;
+                    drawBuildingBadge(ctx, pcx, by, R, def, b, nowMs);
+                    ny = by + R + fs * 0.84;
+                    ctx.font = FACE_FONT.replace("%s", String(fs));
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+                    if (b.status !== "built") {
+                        const txt = fmtRemain((Number(b.finishes_at) || 0) - nowMs);
+                        ctx.lineWidth = 3.2;
+                        ctx.strokeStyle = "rgba(6,16,24,0.85)";
+                        ctx.strokeText(txt, pcx, ny);
+                        ctx.fillStyle = "#ffe08a";
+                        ctx.fillText(txt, pcx, ny);
+                    } else {
+                        ctx.lineWidth = 3.2;
+                        ctx.strokeStyle = "rgba(6,16,24,0.85)";
+                        ctx.strokeText(label, pcx, ny);
+                        ctx.fillStyle = "rgba(245,252,255,0.92)";
+                        ctx.fillText(label, pcx, ny);
+                    }
+                } else if (isOpen) {
                     ctx.lineWidth = 3.2;
                     ctx.strokeStyle = "rgba(6,16,24,0.82)";
                     ctx.strokeText(label, pcx, ny + 0.5);
@@ -363,6 +473,7 @@
                     ring: p.ring,
                     open,
                     building: b && b.building ? b.building : null,
+                    status: b && b.status ? b.status : null,
                 });
             }
         }
@@ -370,6 +481,8 @@
         return {
             camera,
             enter,
+            setData,
+            setClock,
             resize,
             render,
             onTap,

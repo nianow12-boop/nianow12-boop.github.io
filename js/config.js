@@ -75,12 +75,15 @@
     };
 
     // Ресурсы для панели сектора (ключи совпадают с backend).
+    // gen — родительный падеж для цен и наград («20 дерева»).
     Game.RESOURCES = [
-        { key: "food", name: "Провизия", short: "еда", icon: "food", color: "#8fe08f" },
-        { key: "wood", name: "Дерево", short: "дерево", icon: "wood", color: "#d9a86c" },
-        { key: "stone", name: "Камень", short: "камень", icon: "stone", color: "#b9c6d2" },
-        { key: "iron", name: "Железо", short: "железо", icon: "iron", color: "#9fb4c9" },
-        { key: "gold", name: "Золото", short: "золото", icon: "gold", color: "#ffd76a" },
-        { key: "influence", name: "Влияние", short: "влияние", icon: "influence", color: "#8fd8ff" },
+        { key: "food", name: "Провизия", short: "еда", gen: "еды", icon: "food", color: "#8fe08f" },
+        { key: "wood", name: "Дерево", short: "дерево", gen: "дерева", icon: "wood", color: "#d9a86c" },
+        { key: "stone", name: "Камень", short: "камень", gen: "камня", icon: "stone", color: "#b9c6d2" },
+        { key: "iron", name: "Железо", short: "железо", gen: "железа", icon: "iron", color: "#9fb4c9" },
+        { key: "gold", name: "Золото", short: "золото", gen: "золота", icon: "gold", color: "#ffd76a" },
+        { key: "influence", name: "Влияние", short: "влияние", gen: "влияния", icon: "influence", color: "#8fd8ff" },
     ];
+    Game.RES_BY_KEY = {};
+    Game.RESOURCES.forEach((r) => { Game.RES_BY_KEY[r.key] = r; });
 })(typeof window !== "undefined" ? window : globalThis);

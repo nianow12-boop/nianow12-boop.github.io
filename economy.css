@@ -1,0 +1,441 @@
+/* Экономика сектора: панель ресурсов со ставками, карточка участка,
+   список зданий, таймер стройки, статусы и снос. */
+
+/* ---------- Панель ресурсов ---------- */
+
+.resource-bar {
+    align-items: center;
+}
+
+.res-chip {
+    height: 38px;
+    padding: 0 9px 0 6px;
+    gap: 6px;
+}
+
+.res-chip .res-ico {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+}
+
+.res-text {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    line-height: 1.05;
+    min-width: 0;
+}
+
+.res-top {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+}
+
+.res-top b {
+    font-size: 12px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+.res-chip .res-name {
+    font-size: 11px;
+    color: var(--muted);
+    font-weight: 500;
+}
+
+.res-sub {
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #8fa9b9;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+}
+.res-sub.up { color: #9fe6a0; }
+.res-sub.down { color: #ffb0a3; }
+.res-sub.warn { color: #f3c16b; }
+
+/* ---------- Карточка участка ---------- */
+
+.plot-card {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 78px);
+    max-height: calc(100dvh - 78px);
+    padding-bottom: 14px;
+}
+
+.plot-card .sheet-text {
+    flex: 0 0 auto;
+}
+
+.plot-body {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(160, 205, 230, 0.25) transparent;
+}
+.plot-body:empty { display: none; }
+.plot-body::-webkit-scrollbar { width: 4px; }
+.plot-body::-webkit-scrollbar-thumb { background: rgba(160, 205, 230, 0.25); border-radius: 4px; }
+
+/* Пустой открытый участок: список зданий прокручивается, кнопка всегда видна. */
+.plot-body.has-build-list {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    margin-top: 9px;
+}
+.plot-body.has-build-list .build-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    margin-top: 0;
+    padding-right: 2px;
+}
+
+/* ---------- Список зданий ---------- */
+
+.build-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.build-opt {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 7px 9px 7px 8px;
+    border-radius: 13px;
+    text-align: left;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(160, 205, 230, 0.13);
+    color: var(--ink);
+    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+    flex: 0 0 auto;
+}
+.build-opt:not(:disabled):active { transform: scale(0.992); }
+.build-opt.selected {
+    background: linear-gradient(90deg, rgba(255, 214, 102, 0.16), rgba(255, 214, 102, 0.035));
+    border-color: rgba(255, 214, 102, 0.6);
+    box-shadow: inset 0 0 0 1px rgba(255, 214, 102, 0.1);
+}
+.build-opt:disabled {
+    opacity: 0.58;
+    cursor: default;
+}
+
+.build-ico {
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    border-radius: 11px;
+    display: grid;
+    place-items: center;
+    color: var(--bc, var(--gold));
+    background: rgba(6, 18, 28, 0.74);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: inset 0 0 14px rgba(0, 0, 0, 0.25);
+}
+.build-opt.selected .build-ico { border-color: rgba(255, 214, 102, 0.38); }
+
+.build-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+.build-name {
+    font-size: 13.5px;
+    font-weight: 800;
+    line-height: 1.2;
+}
+.build-eff {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #a6dfbf;
+    line-height: 1.3;
+}
+.build-meta {
+    font-size: 10.5px;
+    color: var(--muted);
+    font-weight: 500;
+    line-height: 1.3;
+}
+.build-lack {
+    font-size: 10.5px;
+    color: #ffc2b6;
+    font-weight: 700;
+    line-height: 1.3;
+}
+
+.build-radio {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 18px;
+    border-radius: 50%;
+    border: 1.6px solid rgba(160, 205, 230, 0.38);
+    display: grid;
+    place-items: center;
+}
+.build-opt.selected .build-radio { border-color: var(--gold); }
+.build-opt.selected .build-radio::after {
+    content: "";
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--gold);
+}
+
+.build-action {
+    flex: 0 0 auto;
+    margin-top: 9px;
+    padding-top: 9px;
+    border-top: 1px solid rgba(160, 205, 230, 0.12);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.build-pick-line {
+    min-height: 16px;
+    font-size: 11.5px;
+    line-height: 1.3;
+    color: var(--muted);
+    text-align: center;
+}
+.build-pick-line b { color: #f4f8fb; font-weight: 800; }
+.build-pick-line .lack { color: #ffb0a3; font-weight: 700; }
+#build-submit { height: 46px; }
+
+/* ---------- Статусы и факты здания ---------- */
+
+.plot-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 10px;
+    padding: 6px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1.1;
+    border: 1px solid transparent;
+    max-width: 100%;
+}
+.plot-status i {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 8px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 8px currentColor;
+}
+.plot-status.ok { color: #9fe6a0; background: rgba(82, 190, 120, 0.14); border-color: rgba(82, 190, 120, 0.32); }
+.plot-status.warn { color: #ffcb6b; background: rgba(255, 179, 71, 0.13); border-color: rgba(255, 179, 71, 0.32); }
+.plot-status.bad { color: #ff9f8f; background: rgba(255, 110, 90, 0.14); border-color: rgba(255, 110, 90, 0.34); }
+.plot-status.building { color: #ffe08a; background: rgba(255, 214, 102, 0.12); border-color: rgba(255, 214, 102, 0.3); }
+
+.plot-facts {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.pf-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    color: #d5e5ee;
+}
+.pf-row b { color: #fff; font-weight: 800; }
+.pf-row .pf-sub { color: var(--muted); }
+.pf-row.off { opacity: 0.5; }
+.pf-ico {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    color: var(--pc, var(--gold));
+    background: rgba(255, 255, 255, 0.055);
+}
+
+.plot-hint {
+    margin-top: 10px;
+    padding: 9px 11px;
+    border-radius: 12px;
+    font-size: 12px;
+    line-height: 1.42;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+}
+.plot-hint .ph-ico {
+    flex: 0 0 16px;
+    margin-top: 1px;
+    display: grid;
+    place-items: center;
+}
+.plot-hint.warn {
+    background: rgba(255, 179, 71, 0.09);
+    border: 1px solid rgba(255, 179, 71, 0.22);
+    color: #f6e3c0;
+}
+.plot-hint.warn .ph-ico { color: #ffcb6b; }
+.plot-hint.bad {
+    background: rgba(255, 110, 90, 0.1);
+    border: 1px solid rgba(255, 110, 90, 0.25);
+    color: #ffd6cf;
+}
+.plot-hint.bad .ph-ico { color: #ff9f8f; }
+
+/* ---------- Стройка: таймер и прогресс ---------- */
+
+.build-progress {
+    margin-top: 10px;
+    padding: 11px 12px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(160, 205, 230, 0.14);
+}
+.bp-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+}
+.bp-label {
+    font-size: 10.5px;
+    font-weight: 800;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+}
+.bp-time {
+    font-size: 20px;
+    font-weight: 800;
+    color: #ffe08a;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+}
+.bp-bar {
+    height: 7px;
+    margin-top: 9px;
+    border-radius: 999px;
+    background: rgba(6, 17, 27, 0.75);
+    border: 1px solid rgba(160, 205, 230, 0.13);
+    overflow: hidden;
+}
+.bp-bar i {
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #ffcf5c, #ffe9a6);
+    box-shadow: 0 0 10px rgba(255, 214, 102, 0.4);
+    transition: width 0.9s linear;
+}
+.bp-note {
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--muted);
+    line-height: 1.4;
+}
+
+/* ---------- Снос ---------- */
+
+.plot-danger {
+    margin-top: 12px;
+    padding-top: 11px;
+    border-top: 1px solid rgba(160, 205, 230, 0.12);
+}
+.btn-danger-ghost {
+    width: 100%;
+    height: 42px;
+    color: #ffc0b5;
+    background: rgba(255, 110, 90, 0.07);
+    border: 1px solid rgba(255, 110, 90, 0.28);
+    font-size: 13.5px;
+    gap: 7px;
+}
+.btn-danger-ghost:active { background: rgba(255, 110, 90, 0.14); }
+.btn-danger-ghost:disabled { opacity: 0.5; }
+.plot-danger-hint {
+    margin-top: 6px;
+    text-align: center;
+    font-size: 11px;
+    color: var(--muted);
+}
+.plot-danger.confirm {
+    margin-top: 12px;
+    padding: 11px 12px 12px;
+    border-radius: 14px;
+    background: rgba(255, 110, 90, 0.08);
+    border: 1px solid rgba(255, 110, 90, 0.25);
+}
+.plot-danger.confirm .pdc-text {
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: #ffe2dc;
+}
+.plot-danger.confirm .pdc-text b { color: #fff; }
+.pdc-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+.pdc-actions .btn { height: 42px; font-size: 13px; }
+.btn-danger {
+    flex: 1 1 auto;
+    color: #2a0d08;
+    background: linear-gradient(180deg, #ffb0a2, #e87868);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    box-shadow: 0 6px 16px rgba(232, 120, 104, 0.22);
+    font-weight: 800;
+}
+.btn-danger:disabled { opacity: 0.55; }
+
+/* ---------- Закрытый участок ---------- */
+
+.plot-unlock {
+    margin-top: 10px;
+    padding: 11px 12px;
+    border-radius: 14px;
+    background: rgba(127, 227, 255, 0.06);
+    border: 1px solid rgba(127, 227, 255, 0.16);
+}
+.pu-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #d9f2fd;
+    line-height: 1.35;
+}
+.pu-head .ico { color: #8fd8ff; flex: 0 0 auto; margin-top: 1px; }
+.pu-head b { color: #fff; }
+.pu-text {
+    margin-top: 6px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--muted);
+}
+
+@media (max-height: 640px) {
+    .plot-card { max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px); }
+    .build-opt { padding: 6px 8px; }
+    .build-ico { width: 34px; height: 34px; flex-basis: 34px; }
+}

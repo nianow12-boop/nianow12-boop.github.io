@@ -63,5 +63,21 @@
                 timeout: 20000,
             });
         },
+        build(initData, payload) {
+            return request("/api/build", {
+                method: "POST",
+                initData: initData || "",
+                body: payload,
+                timeout: 20000,
+            });
+        },
+        demolish(initData, payload) {
+            return request("/api/demolish", {
+                method: "POST",
+                initData: initData || "",
+                body: payload,
+                timeout: 20000,
+            });
+        },
     };
 })(typeof window !== "undefined" ? window : globalThis);
