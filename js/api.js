@@ -79,5 +79,21 @@
                 timeout: 20000,
             });
         },
+        trade(initData, payload) {
+            return request("/api/trade", {
+                method: "POST",
+                initData: initData || "",
+                body: payload,
+                timeout: 20000,
+            });
+        },
+        offers(initData, payload) {
+            return request("/api/offers", {
+                method: "POST",
+                initData: initData || "",
+                body: payload,
+                timeout: 20000,
+            });
+        },
     };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -27,9 +27,11 @@
         activeSectorKey: null,
         onboardingBiome: null,
         pendingFree: null,
-        sheet: null, // { type: 'biome' | 'found' | 'info', ... }
+        sheet: null, // { type: 'biome' | 'found' | 'info' | 'market', ... }
         foundDraft: null,
         founding: false,
+        market: null, // { tab, deal, amount, offer, busy, error }
+        marketPollTimer: null,
         selectedPlot: null,
         buildPick: null,
         plotBusy: false,
@@ -330,6 +332,7 @@
             parts.push(fmtRate(-Math.abs(def.upkeep[key])) + " " + resMeta(key).gen + "/ч");
         });
         if (def.pop_cap) parts.push("+" + def.pop_cap + " к лимиту жителей");
+        if (def.market_bonus) parts.push("курс гильдии и лимит 72 золота у купцов");
         if (def.workers > 0) {
             parts.push(def.workers + " " + plural(def.workers, "работник", "работника", "работников"));
         } else {
@@ -636,6 +639,10 @@
             rows.push('<div class="pf-row"><span class="pf-ico" style="--pc:#f0c987">' + Icons("users", 14) +
                 "</span><span><b>+" + esc(String(def.pop_cap)) + " к лимиту жителей</b></span></div>");
         }
+        if (def.market_bonus) {
+            rows.push('<div class="pf-row' + (active ? "" : " off") + '"><span class="pf-ico" style="--pc:#7fe3ff">' + Icons("guild", 14) +
+                "</span><span><b>Курс гильдии и лимит 72 золота</b> <span class=\"pf-sub\">— у нейтральных купцов в «Сердце мира»</span></span></div>");
+        }
         Object.keys(def.upkeep || {}).forEach((key) => {
             const meta = resMeta(key);
             rows.push('<div class="pf-row' + (active ? "" : " off") + '"><span class="pf-ico" style="--pc:' + meta.color + '">' + Icons(meta.icon, 14) +
@@ -788,10 +795,14 @@
                 body = statusPill(entry) + buildingFactsHtml(def, active);
                 if (entry.state === "no_worker") {
                     body += '<div class="plot-hint warn"><span class="ph-ico">' + Icons("info", 15) +
-                        "</span><span>Сейчас здание не производит: все жители заняты. Жители сами занимают рабочие места в порядке постройки — освободи работника или дождись нового жителя.</span></div>";
+                        "</span><span>" + (def.market_bonus
+                            ? "Торговый двор простаивает: все жители заняты. Пока в нём нет работника, нейтральные купцы дают только базовый курс. Освободи работника или дождись нового жителя."
+                            : "Сейчас здание не производит: все жители заняты. Жители сами занимают рабочие места в порядке постройки — освободи работника или дождись нового жителя.") + "</span></div>";
                 } else if (entry.state === "starving") {
                     body += '<div class="plot-hint bad"><span class="ph-ico">' + Icons("info", 15) +
-                        "</span><span>Жители голодают — обычные здания остановлены. Столица продолжает собирать провизию; когда еды хватит на всех, работа возобновится.</span></div>";
+                        "</span><span>" + (def.market_bonus
+                            ? "Жители голодают — Торговый двор остановлен, и нейтральные купцы дают только базовый курс. Когда еды хватит на всех, работа возобновится."
+                            : "Жители голодают — обычные здания остановлены. Столица продолжает собирать провизию; когда еды хватит на всех, работа возобновится.") + "</span></div>";
                 }
                 body += demolishHtml(def, entry);
             }
@@ -920,6 +931,732 @@
         showWorld({ focus: "me" });
     }
 
+    // ---------- Торговля: рынок купцов и сделки игроков (этап 5) ----------
+
+    const RES_ACC = { food: "еду", wood: "дерево", stone: "камень", iron: "железо", gold: "золото" };
+
+    function marketConfig() {
+        const w = state.view && state.view.world;
+        return (w && w.market) || null;
+    }
+
+    function marketInfo() {
+        return state.me && state.me.market ? state.me.market : null;
+    }
+
+    function myOffers() {
+        const o = state.me && state.me.offers;
+        return {
+            incoming: o && Array.isArray(o.incoming) ? o.incoming : [],
+            outgoing: o && Array.isArray(o.outgoing) ? o.outgoing : [],
+        };
+    }
+
+    function capitalSector() {
+        const me = state.me;
+        if (!me || !me.country || !Array.isArray(me.sectors) || !me.sectors.length) return null;
+        const key = me.country.capital_key;
+        if (key) {
+            const found = me.sectors.find((s) => G.cellKey(s.q, s.r) === key);
+            if (found) return found;
+        }
+        return me.sectors[0];
+    }
+
+    function resGenText(amount, key) {
+        return fmtAmount(amount) + " " + resMeta(key).gen;
+    }
+
+    function fmtTimeLeft(ms) {
+        const total = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+        if (total >= 3600) {
+            const h = Math.floor(total / 3600);
+            const m = Math.floor((total % 3600) / 60);
+            return h + " ч " + (m < 10 ? "0" : "") + m + " мин";
+        }
+        const m = Math.floor(total / 60);
+        const s = total % 60;
+        return m + ":" + (s < 10 ? "0" : "") + s;
+    }
+
+    function stopMarketPoll() {
+        if (state.marketPollTimer) {
+            clearInterval(state.marketPollTimer);
+            state.marketPollTimer = null;
+        }
+    }
+
+    async function refreshMarketSilent() {
+        const mk = state.market;
+        if (!mk || !state.sheet || state.sheet.type !== "market" || mk.busy) return;
+        try {
+            const data = await api.getWorld(state.auth.initData);
+            if (state.market !== mk || !state.sheet || state.sheet.type !== "market") return;
+            applyView(data);
+            const active = document.activeElement;
+            const typing = !!(active && els.sheetBody.contains(active) && /^(INPUT|TEXTAREA)$/.test(active.tagName));
+            if (!typing && mk.tab !== "new") renderMarketSheet({ keepScroll: true });
+            if (state.screen === "sector") {
+                const sec = activeSectorDetails();
+                if (sec) applySectorData(sec);
+            }
+        } catch (err) {
+            // тихое обновление: на экране остаются последние данные
+        }
+    }
+
+    function guildHint(cfg) {
+        const me = state.me;
+        const sectors = me && Array.isArray(me.sectors) ? me.sectors : [];
+        let built = null;
+        let building = false;
+        sectors.forEach((s) => {
+            const plots = (s && s.plots) || {};
+            Object.keys(plots).forEach((num) => {
+                const p = plots[num];
+                if (!p || p.building !== "guild") return;
+                if (p.status === "built" && !built) built = p;
+                else if (p.status === "building") building = true;
+            });
+        });
+        const baseLimit = cfg && cfg.base ? cfg.base.limit : 24;
+        const guildLimit = cfg && cfg.guild ? cfg.guild.limit : 72;
+        if (built && built.state === "ok") {
+            return { cls: "ok", icon: "guild", text: "Торговый двор работает: действует выгодный курс гильдии и лимит " + guildLimit + " золота." };
+        }
+        if (built && built.state === "no_worker") {
+            return { cls: "warn", icon: "info", text: "Торговый двор простаивает: нет свободного работника. Освободи жителя или построй дом — и гильдия заработает." };
+        }
+        if (built && built.state === "starving") {
+            return { cls: "bad", icon: "info", text: "Торговый двор остановлен голодом. Когда еды хватит всем жителям, гильдия снова заработает." };
+        }
+        if (building) {
+            return { cls: "", icon: "clock", text: "Торговый двор строится. Как только он заработает, включится выгодный курс гильдии и лимит " + guildLimit + " золота." };
+        }
+        return { cls: "", icon: "guild", text: "Построй «Торговый двор» в своём секторе — гильдия даст выгодный курс и лимит " + guildLimit + " золота вместо " + baseLimit + "." };
+    }
+
+    function dealCalc(mk, info, sector) {
+        if (!mk || !mk.deal || !info) return null;
+        const d = mk.deal;
+        const price = Number((d.action === "buy" ? info.buy : info.sell)[d.resource]) || 0;
+        const res = (sector && sector.resources) || {};
+        const cfg = marketConfig();
+        const maxPerDeal = cfg && cfg.max_amount ? Number(cfg.max_amount) : 100000;
+        const goldHave = Number(res.gold) || 0;
+        const have = Number(res[d.resource]) || 0;
+        const left = Math.max(0, Number(info.turnover_left) || 0);
+        const limitAmount = price > 0 ? Math.floor((left + 1e-9) / price) : 0;
+        let maxAmount;
+        if (d.action === "buy") {
+            const goldMax = price > 0 ? Math.floor((goldHave + 1e-9) / price) : 0;
+            maxAmount = Math.max(0, Math.min(goldMax, limitAmount, maxPerDeal));
+        } else {
+            maxAmount = Math.max(0, Math.min(Math.floor(have + 1e-9), limitAmount, maxPerDeal));
+        }
+        const raw = String(mk.amount == null ? "" : mk.amount).trim();
+        const amount = /^\d+$/.test(raw) ? parseInt(raw, 10) : NaN;
+        const total = Number.isFinite(amount) ? Math.round(amount * price * 100) / 100 : NaN;
+        let error = "";
+        if (raw) {
+            if (!Number.isInteger(amount) || amount < 1) error = "Укажи целое количество от 1.";
+            else if (amount > maxPerDeal) error = "За одну сделку — не больше " + maxPerDeal + ".";
+            else if (d.action === "buy" && total > left + 1e-9) {
+                error = "Не хватает лимита оборота: осталось " + fmtAmount(left) + " золота, а сделка стоит " + fmtAmount(total) + ".";
+            } else if (d.action === "buy" && total > goldHave + 1e-9) {
+                error = "Не хватает золота: нужно " + fmtAmount(total) + ", в казне " + fmtAmount(goldHave) + ".";
+            } else if (d.action === "sell" && amount > have + 1e-9) {
+                error = "Не хватает ресурса: в столице " + fmtAmount(have) + " " + resMeta(d.resource).gen + ".";
+            } else if (d.action === "sell" && total > left + 1e-9) {
+                error = "Не хватает лимита оборота: осталось " + fmtAmount(left) + " золота, а сделка принесёт " + fmtAmount(total) + ".";
+            }
+        }
+        return {
+            resource: d.resource,
+            action: d.action,
+            price,
+            amount,
+            total,
+            maxAmount,
+            maxPerDeal,
+            error,
+            can: !error && raw !== "" && Number.isFinite(amount) && amount >= 1 && total > 0,
+            goldHave,
+            have,
+            left,
+        };
+    }
+
+    function updateDealUi() {
+        const mk = state.market;
+        if (!mk || !mk.deal) return;
+        const calc = dealCalc(mk, marketInfo(), capitalSector());
+        const sum = $("mk-deal-summary");
+        const btn = $("mk-deal-submit");
+        const input = $("mk-amount");
+        if (!calc) return;
+        const raw = String(mk.amount == null ? "" : mk.amount);
+        if (input && input.value !== raw) input.value = raw;
+        let html;
+        if (mk.error) html = '<span class="bad">' + esc(mk.error) + "</span>";
+        else if (!raw.trim()) html = "Введи количество. Максимум сейчас: <b>" + esc(String(calc.maxAmount)) + "</b>.";
+        else if (calc.error) html = '<span class="bad">' + esc(calc.error) + "</span>";
+        else {
+            const after = Math.max(0, Math.round((calc.left - calc.total) * 100) / 100);
+            html = (calc.action === "buy"
+                ? "Купишь <b>" + esc(resGenText(calc.amount, calc.resource)) + "</b> за <b>" + esc(fmtAmount(calc.total)) + "</b> золота."
+                : "Продашь <b>" + esc(resGenText(calc.amount, calc.resource)) + "</b> и получишь <b>" + esc(fmtAmount(calc.total)) + "</b> золота.") +
+                " Лимит оборота после сделки: <b>" + esc(fmtAmount(after)) + "</b>.";
+        }
+        if (sum) sum.innerHTML = html;
+        if (btn) {
+            btn.disabled = !calc.can || !!mk.busy;
+            btn.innerHTML = mk.busy
+                ? '<span class="spinner"></span>' + (calc.action === "buy" ? "Покупаем…" : "Продаём…")
+                : (calc.action === "buy" ? "Купить" : "Продать");
+        }
+    }
+
+    function dealCardHtml(info, resKey) {
+        const mk = state.market;
+        const d = mk.deal;
+        const meta = resMeta(resKey);
+        const price = (d.action === "buy" ? info.buy : info.sell)[resKey];
+        const verb = d.action === "buy" ? "Купить" : "Продать";
+        const title = verb + " " + (RES_ACC[resKey] || meta.short);
+        return '<div class="mk-deal">' +
+            '<div class="mk-deal-head"><b>' + esc(title) + "</b><span>цена " + esc(fmtAmount(price)) + " золота за 1</span></div>" +
+            '<div class="mk-deal-controls">' +
+            '<input class="mk-amount" id="mk-amount" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="Количество" autocomplete="off" value="' + esc(mk.amount == null ? "" : mk.amount) + '">' +
+            '<button class="mk-quick" type="button" data-mk-quick="10">10</button>' +
+            '<button class="mk-quick" type="button" data-mk-quick="50">50</button>' +
+            '<button class="mk-quick" type="button" data-mk-quick="max">Макс</button>' +
+            "</div>" +
+            '<div class="mk-summary" id="mk-deal-summary"></div>' +
+            '<div class="mk-deal-actions">' +
+            '<button class="btn btn-ghost" type="button" data-mk-deal-close>Отмена</button>' +
+            '<button class="btn btn-primary" id="mk-deal-submit" type="button">' + esc(verb) + "</button>" +
+            "</div></div>";
+    }
+
+    function renderMerchantsTab(info, sector) {
+        const cfg = marketConfig();
+        const mk = state.market;
+        const resources = cfg && Array.isArray(cfg.resources) && cfg.resources.length
+            ? cfg.resources : ["food", "wood", "stone", "iron"];
+        const limit = Math.max(0, Number(info.limit) || 0);
+        const left = Math.max(0, Number(info.turnover_left) || 0);
+        const pct = limit > 0 ? G.clamp((left / limit) * 100, 0, 100) : 0;
+        const isGuild = info.tier === "guild";
+        const low = pct <= 20;
+        const res = (sector && sector.resources) || {};
+        const hint = isGuild
+            ? { cls: "ok", icon: "guild", text: "Торговый двор работает: действует выгодный курс гильдии и лимит " + limit + " золота." }
+            : guildHint(cfg);
+        const biome = sector ? Game.BIOME_BY_KEY[sector.biome] : null;
+
+        let html = '<div class="mk-status' + (isGuild ? " guild" : "") + (low ? " low" : "") + '">' +
+            '<div class="mk-status-top">' +
+            '<span class="mk-tier">' + Icons(isGuild ? "guild" : "market", 14) + (isGuild ? "Гильдия купцов" : "Базовый курс") + "</span>" +
+            '<span class="mk-limit-label">Лимит оборота: <b>' + esc(fmtAmount(left)) + "</b> / " + esc(fmtAmount(limit)) + " золота</span>" +
+            "</div>" +
+            '<div class="mk-bar"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
+            '<div class="mk-status-sub">' + (isGuild
+                ? "Покупка дешевле, продажа выгоднее. Лимит восстанавливается на " + esc(String(info.regen_per_hour)) + " золота в час."
+                : "Базовый курс. Лимит восстанавливается на " + esc(String(info.regen_per_hour)) + " золота в час.") +
+            " Оборот тратится на покупки и продажи." +
+            "</div></div>" +
+            '<div class="mk-hint ' + hint.cls + '">' + Icons(hint.icon, 15) + "<span>" + esc(hint.text) + "</span></div>" +
+            (sector
+                ? '<div class="mk-source">' + Icons("crown", 14) + "<span>Столичный сектор <b>" +
+                  esc((biome ? biome.name : "Сектор") + " · " + G.formatCoords(sector.q, sector.r)) +
+                  "</b> — ресурсы сделки идут сюда.</span></div>"
+                : '<div class="mk-hint bad">' + Icons("info", 15) + "<span>Не удалось найти столичный сектор. Обнови экран.</span></div>");
+
+        const rows = resources.map((key) => {
+            const meta = resMeta(key);
+            const have = Number(res[key]) || 0;
+            const priceBuy = Number(info.buy && info.buy[key]) || 0;
+            const priceSell = Number(info.sell && info.sell[key]) || 0;
+            const d = mk.deal;
+            const openBuy = !!(d && d.resource === key && d.action === "buy");
+            const openSell = !!(d && d.resource === key && d.action === "sell");
+            const open = openBuy || openSell;
+            return '<div class="mk-res' + (open ? " open" : "") + '">' +
+                '<div class="mk-res-head">' +
+                '<span class="mk-res-ico" style="--rc:' + meta.color + '">' + Icons(meta.icon, 18) + "</span>" +
+                '<div class="mk-res-main"><div class="mk-res-name">' + esc(meta.name) + "</div>" +
+                '<div class="mk-res-have">В столице: <b>' + esc(fmtAmount(have)) + "</b></div></div>" +
+                "</div>" +
+                '<div class="mk-res-btns">' +
+                '<button class="mk-trade-btn buy' + (openBuy ? " active" : "") + '" type="button" data-mk-deal="buy:' + key + '"><span>Купить</span><b>' + esc(fmtAmount(priceBuy)) + " з.</b></button>" +
+                '<button class="mk-trade-btn sell' + (openSell ? " active" : "") + '" type="button" data-mk-deal="sell:' + key + '"><span>Продать</span><b>' + esc(fmtAmount(priceSell)) + " з.</b></button>" +
+                "</div>" +
+                (open ? dealCardHtml(info, key) : "") +
+                "</div>";
+        }).join("");
+        html += '<div class="mk-res-list">' + rows + "</div>";
+        return html;
+    }
+
+    function offerLineHtml(cls, iconName, label, amount, key) {
+        return '<div class="mk-line ' + cls + '">' + Icons(iconName, 14) +
+            "<span>" + esc(label) + ": <b>" + esc(resGenText(amount, key)) + "</b></span></div>";
+    }
+
+    function offerStatusLabel(status) {
+        if (status === "accepted") return "Принято";
+        if (status === "declined") return "Отклонено";
+        if (status === "cancelled") return "Отменено";
+        if (status === "expired") return "Истекло";
+        return "Ожидает";
+    }
+
+    function pendingOfferHtml(o, mk) {
+        const incoming = o.direction === "in";
+        const other = (incoming ? o.from : o.to) || {};
+        const leftMs = Number(o.expires_at) - serverNow();
+        const timeText = leftMs > 0 ? "Осталось " + fmtTimeLeft(leftMs) : "Срок истёк";
+        const dis = mk.busy ? " disabled" : "";
+        const btns = incoming
+            ? '<button class="mk-act accept" type="button" data-mk-offer="accept:' + o.id + '"' + dis + ">Принять</button>" +
+              '<button class="mk-act decline" type="button" data-mk-offer="decline:' + o.id + '"' + dis + ">Отклонить</button>"
+            : '<button class="mk-act cancel" type="button" data-mk-offer="cancel:' + o.id + '"' + dis + ">Отменить</button>";
+        const lines = incoming
+            ? offerLineHtml("get", "plus", "Получишь", o.give.amount, o.give.resource) +
+              offerLineHtml("give", "minus", "Отдашь", o.want.amount, o.want.resource)
+            : offerLineHtml("give", "minus", "Отдашь", o.give.amount, o.give.resource) +
+              offerLineHtml("get", "plus", "Получишь", o.want.amount, o.want.resource);
+        return '<div class="mk-offer' + (incoming ? " in" : "") + '">' +
+            '<div class="mk-offer-top">' +
+            '<span class="mk-ccy-dot" style="--c:' + esc(other.color || "#8a9bb0") + '"></span>' +
+            '<span class="mk-offer-name">' + esc(other.name || "Страна") + "</span>" +
+            '<span class="mk-offer-dir">' + (incoming ? "предлагает сделку" : "ждёт ответа") + "</span>" +
+            "</div>" +
+            '<div class="mk-offer-lines">' + lines + "</div>" +
+            '<div class="mk-offer-foot">' +
+            '<span class="mk-left">' + Icons("clock", 13) + esc(timeText) + "</span>" +
+            '<span class="mk-offer-btns">' + btns + "</span>" +
+            "</div></div>";
+    }
+
+    function historyOfferHtml(o) {
+        const incoming = o.direction === "in";
+        const other = (incoming ? o.from : o.to) || {};
+        const st = o.status;
+        const sub = (incoming ? "Входящее" : "Исходящее") + ": " +
+            resGenText(o.give.amount, o.give.resource) + " ↔ " + resGenText(o.want.amount, o.want.resource);
+        return '<div class="mk-hist">' +
+            '<span class="mk-hist-dot" style="--c:' + esc(other.color || "#8a9bb0") + '"></span>' +
+            '<div class="mk-hist-main">' +
+            '<div class="mk-hist-top"><span class="mk-hist-name">' + esc(other.name || "Страна") + "</span>" +
+            '<span class="mk-hist-status ' + esc(st) + '">' + esc(offerStatusLabel(st)) + "</span></div>" +
+            '<div class="mk-hist-sub">' + esc(sub) + "</div>" +
+            "</div></div>";
+    }
+
+    function renderOffersTab() {
+        const mk = state.market;
+        const cfg = marketConfig();
+        const off = myOffers();
+        const incoming = off.incoming.filter((o) => o.status === "pending");
+        const outgoing = off.outgoing.filter((o) => o.status === "pending");
+        const history = off.incoming.concat(off.outgoing)
+            .filter((o) => o.status !== "pending")
+            .sort((a, b) => (Number(b.expires_at) || 0) - (Number(a.expires_at) || 0));
+        const myId = state.me && state.me.country ? state.me.country.id : null;
+        const others = ((state.view && state.view.countries) || []).filter((c) => c && c.id !== myId);
+        const limit = cfg && cfg.max_pending_offers ? cfg.max_pending_offers : 10;
+        let html = mk.error ? '<div class="form-error" role="alert">' + esc(mk.error) + "</div>" : "";
+        html += '<div class="mk-section-title">Входящие' + (incoming.length ? '<span class="mk-count">' + incoming.length + "</span>" : "") + "</div>";
+        html += incoming.length
+            ? incoming.map((o) => pendingOfferHtml(o, mk)).join("")
+            : '<div class="mk-empty">Пока никто не предлагал тебе сделку. Предложения других правителей появятся здесь и придут сообщением в Telegram.</div>';
+        html += '<div class="mk-section-title">Исходящие' + (outgoing.length ? '<span class="mk-count">' + outgoing.length + "</span>" : "") + "</div>";
+        html += outgoing.length
+            ? outgoing.map((o) => pendingOfferHtml(o, mk)).join("")
+            : '<div class="mk-empty">Активных предложений нет. Можно предложить сделку любой другой стране — до ' + esc(String(limit)) + " активных одновременно.</div>";
+        if (history.length) {
+            html += '<div class="mk-section-title">История</div>' + history.slice(0, 20).map(historyOfferHtml).join("");
+        }
+        if (!others.length) {
+            html += '<div class="mk-note">В мире пока нет других государств. Как только появятся соседи, им можно будет предложить обмен.</div>';
+        }
+        html += '<div class="sheet-actions"><button class="btn btn-primary btn-wide" type="button" data-mk-tab="new">' +
+            Icons("swap", 17) + "<span>Новое предложение</span></button></div>";
+        return html;
+    }
+
+    function offerCalc(mk, cfg, sector) {
+        const o = (mk && mk.offer) || {};
+        const myId = state.me && state.me.country ? state.me.country.id : null;
+        const to = ((state.view && state.view.countries) || [])
+            .find((c) => c && c.id === Number(o.toId) && c.id !== myId) || null;
+        const res = (sector && sector.resources) || {};
+        const giveHave = Number(res[o.giveRes]) || 0;
+        const maxAmount = cfg && cfg.max_amount ? Number(cfg.max_amount) : 100000;
+        const maxPending = cfg && cfg.max_pending_offers ? Number(cfg.max_pending_offers) : 10;
+        const pending = myOffers().outgoing.filter((x) => x.status === "pending").length;
+        const gRaw = String(o.giveAmount == null ? "" : o.giveAmount).trim();
+        const wRaw = String(o.wantAmount == null ? "" : o.wantAmount).trim();
+        const gAmt = /^\d+$/.test(gRaw) ? parseInt(gRaw, 10) : NaN;
+        const wAmt = /^\d+$/.test(wRaw) ? parseInt(wRaw, 10) : NaN;
+        let error = "";
+        if (!to) error = "Выбери страну-получателя.";
+        else if (pending >= maxPending) error = "У тебя уже " + maxPending + " активных предложений — дождись ответа или отмени лишние.";
+        else if (!gRaw) error = "Укажи, сколько отдаёшь.";
+        else if (!Number.isInteger(gAmt) || gAmt < 1) error = "Количество — целое число от 1.";
+        else if (gAmt > maxAmount) error = "За одну сделку — не больше " + maxAmount + ".";
+        else if (gAmt > giveHave + 1e-9) error = "В столице только " + fmtAmount(giveHave) + " " + resMeta(o.giveRes).gen + ".";
+        else if (!wRaw) error = "Укажи, сколько хочешь получить.";
+        else if (!Number.isInteger(wAmt) || wAmt < 1) error = "Количество — целое число от 1.";
+        else if (wAmt > maxAmount) error = "За одну сделку — не больше " + maxAmount + ".";
+        return { to, gAmt, wAmt, giveHave, error, can: !error, pending, maxPending };
+    }
+
+    function updateOfferUi() {
+        const mk = state.market;
+        if (!mk || mk.tab !== "new" || !mk.offer) return;
+        const cfg = marketConfig();
+        const sector = capitalSector();
+        const calc = offerCalc(mk, cfg, sector);
+        const o = mk.offer;
+        const giveInput = $("mk-offer-give-amount");
+        const wantInput = $("mk-offer-want-amount");
+        const hint = $("mk-offer-give-hint");
+        const sum = $("mk-offer-summary");
+        const btn = $("mk-offer-submit");
+        const gVal = String(o.giveAmount == null ? "" : o.giveAmount);
+        const wVal = String(o.wantAmount == null ? "" : o.wantAmount);
+        if (giveInput && giveInput.value !== gVal) giveInput.value = gVal;
+        if (wantInput && wantInput.value !== wVal) wantInput.value = wVal;
+        if (hint) {
+            const short = Number.isInteger(calc.gAmt) && calc.gAmt > calc.giveHave + 1e-9;
+            hint.textContent = "В столице: " + fmtAmount(calc.giveHave) + " " + resMeta(o.giveRes).gen;
+            hint.className = short ? "bad" : "";
+        }
+        if (sum) {
+            if (mk.error) sum.innerHTML = '<span class="bad">' + esc(mk.error) + "</span>";
+            else if (calc.error) sum.innerHTML = '<span class="warn">' + esc(calc.error) + "</span>";
+            else {
+                sum.innerHTML = "Ты отдашь <b>" + esc(resGenText(calc.gAmt, o.giveRes)) + "</b> → получишь <b>" +
+                    esc(resGenText(calc.wAmt, o.wantRes)) + "</b>.";
+            }
+        }
+        if (btn) {
+            btn.disabled = !calc.can || !!mk.busy;
+            btn.innerHTML = mk.busy ? '<span class="spinner"></span>Отправляем…' : "Отправить предложение";
+        }
+    }
+
+    function renderNewOfferTab() {
+        const mk = state.market;
+        const cfg = marketConfig();
+        const sector = capitalSector();
+        const myId = state.me && state.me.country ? state.me.country.id : null;
+        const countries = ((state.view && state.view.countries) || []).filter((c) => c && c.id !== myId);
+        const tradeRes = cfg && Array.isArray(cfg.trade_resources) && cfg.trade_resources.length
+            ? cfg.trade_resources : ["food", "wood", "stone", "iron", "gold"];
+        const o = mk.offer;
+        let html = '<button class="mk-back" type="button" data-mk-tab="offers">← К сделкам</button>';
+        if (!countries.length) {
+            html += '<div class="mk-empty-card">' +
+                '<div class="mk-empty-ico">' + Icons("swap", 26) + "</div>" +
+                '<div class="mk-empty-title">Пока некого одаривать</div>' +
+                '<div class="mk-empty-text">В мире пока нет других государств. Как только на карте появятся соседи, здесь можно будет выбрать страну и предложить ей обмен.</div>' +
+                "</div>";
+            return html;
+        }
+        if (!countries.some((c) => c.id === o.toId)) o.toId = null;
+        const toChips = countries.map((c) =>
+            '<button class="mk-chip' + (o.toId === c.id ? " selected" : "") + '" type="button" data-mk-to="' + c.id + '">' +
+            '<i class="mk-ccy-dot" style="--c:' + esc(c.color || "#8a9bb0") + '"></i>' + esc(c.name) + "</button>"
+        ).join("");
+        const resChips = (side, cur) => tradeRes.map((key) => {
+            const meta = resMeta(key);
+            return '<button class="mk-chip' + (cur === key ? " selected" : "") + '" style="--rc:' + meta.color +
+                '" type="button" data-mk-res="' + side + ":" + key + '">' + Icons(meta.icon, 15) + esc(meta.name) + "</button>";
+        }).join("");
+        const maxAmount = cfg && cfg.max_amount ? Number(cfg.max_amount) : 100000;
+        const offerHours = cfg && cfg.offer_hours ? cfg.offer_hours : 72;
+        html += '<div class="mk-field"><div class="mk-label">Кому предлагаем</div><div class="mk-chips">' + toChips + "</div></div>";
+        html += '<div class="mk-field"><div class="mk-label">Ты отдаёшь<span id="mk-offer-give-hint"></span></div>' +
+            '<div class="mk-chips">' + resChips("give", o.giveRes) + "</div>" +
+            '<div class="mk-deal-controls"><input class="mk-amount" id="mk-offer-give-amount" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="Количество" autocomplete="off" value="' + esc(o.giveAmount == null ? "" : o.giveAmount) + '"></div></div>';
+        html += '<div class="mk-swap-icon">' + Icons("swap", 16) + "</div>";
+        html += '<div class="mk-field"><div class="mk-label">Ты хочешь получить<span>до ' + esc(fmtAmount(maxAmount)) + "</span></div>" +
+            '<div class="mk-chips">' + resChips("want", o.wantRes) + "</div>" +
+            '<div class="mk-deal-controls"><input class="mk-amount" id="mk-offer-want-amount" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="Количество" autocomplete="off" value="' + esc(o.wantAmount == null ? "" : o.wantAmount) + '"></div></div>';
+        html += '<div class="mk-summary" id="mk-offer-summary"></div>';
+        html += '<div class="mk-note">Предложение действует <b>' + esc(String(offerHours)) + " ч</b>. Получатель увидит его в игре и получит сообщение от бота. " +
+            "Ресурсы спишутся только в момент принятия: до этого ими можно свободно распоряжаться, но если к сделке их не хватит, она не пройдёт.</div>";
+        html += '<div class="sheet-actions"><button class="btn btn-primary btn-wide" id="mk-offer-submit" type="button">Отправить предложение</button></div>';
+        return html;
+    }
+
+    function renderMarketSheet(opts) {
+        const o = opts || {};
+        const mk = state.market;
+        if (!mk || !state.sheet || state.sheet.type !== "market") return;
+        const scrollTop = els.sheetScroll.scrollTop;
+        const cfg = marketConfig();
+        const info = marketInfo();
+        const country = state.me && state.me.country ? state.me.country : null;
+        const sector = capitalSector();
+        let html = '<div class="sheet-head">' +
+            '<div class="sheet-kicker">Сердце мира</div>' +
+            '<h2 class="sheet-title">Торговый рынок</h2>' +
+            '<p class="sheet-text">Нейтральные купцы покупают и продают ресурсы за золото, а сделки с другими правителями позволяют обменять одно на другое напрямую.</p></div>';
+        if (!country || !info || !cfg) {
+            const anon = state.auth.source === "anonymous" || !state.me;
+            html += '<div class="mk-empty-card">' +
+                '<div class="mk-empty-ico">' + Icons("market", 26) + "</div>" +
+                '<div class="mk-empty-title">' + (anon ? "Рынок доступен в игре" : "Сначала основай государство") + "</div>" +
+                '<div class="mk-empty-text">' + (anon
+                    ? "Открой игру из Telegram и основай своё государство — после этого нейтральные купцы в «Сердце мира» начнут торговать с тобой, а другим правителям можно будет отправлять торговые предложения."
+                    : "У тебя пока нет государства. Основай его на свободном гексе рядом с Сердцем мира — и рынок откроется: купцы, обмен ресурсами и сделки с соседями.") +
+                "</div></div>" +
+                '<div class="sheet-actions"><button class="btn btn-primary btn-wide" type="button" data-action="close">Понятно</button></div>';
+            els.sheetBody.innerHTML = html;
+            els.sheetScroll.scrollTop = o.keepScroll ? scrollTop : 0;
+            return;
+        }
+        const incomingCount = myOffers().incoming.filter((x) => x.status === "pending").length;
+        const tab = mk.tab === "new" ? "new" : mk.tab === "offers" ? "offers" : "merchants";
+        const isOffers = tab === "offers" || tab === "new";
+        const tabBtn = (id, label, on) => '<button class="mk-tab' + (on ? " active" : "") + '" type="button" role="tab" aria-selected="' +
+            (on ? "true" : "false") + '" data-mk-tab="' + id + '">' + label + "</button>";
+        html += '<div class="mk-tabs" role="tablist">' +
+            tabBtn("merchants", "Купцы", tab === "merchants") +
+            tabBtn("offers", "Сделки" + (incomingCount ? '<span class="mk-badge">' + incomingCount + "</span>" : ""), isOffers) +
+            "</div>";
+        if (tab === "merchants") html += renderMerchantsTab(info, sector);
+        else if (tab === "offers") html += renderOffersTab();
+        else html += renderNewOfferTab();
+        els.sheetBody.innerHTML = html;
+        if (tab === "merchants" && mk.deal) updateDealUi();
+        if (tab === "new") updateOfferUi();
+        els.sheetScroll.scrollTop = o.keepScroll ? scrollTop : 0;
+    }
+
+    function openMarketSheet(tab) {
+        stopMarketPoll();
+        state.sheet = { type: "market", dismissible: true };
+        state.market = {
+            tab: tab === "offers" ? "offers" : "merchants",
+            deal: null,
+            amount: "",
+            offer: { toId: null, giveRes: "wood", giveAmount: "", wantRes: "gold", wantAmount: "" },
+            busy: false,
+            error: "",
+        };
+        els.sheet.dataset.kind = "market";
+        renderMarketSheet();
+        showOverlay();
+        syncBackButton();
+        state.marketPollTimer = setInterval(() => {
+            const mk = state.market;
+            if (!mk || !state.sheet || state.sheet.type !== "market" || mk.busy) return;
+            if (mk.tab === "offers") refreshMarketSilent();
+        }, 15000);
+        refreshMarketSilent();
+    }
+
+    function onMarketTab(tab) {
+        const mk = state.market;
+        if (!mk || !state.sheet || state.sheet.type !== "market") return;
+        if (tab !== "merchants" && tab !== "offers" && tab !== "new") return;
+        if (tab === "new" && mk.tab === "new") return;
+        mk.tab = tab;
+        mk.error = "";
+        if (tab !== "merchants") mk.deal = null;
+        renderMarketSheet();
+        if (tab === "offers") refreshMarketSilent();
+    }
+
+    function onDealPick(value) {
+        const mk = state.market;
+        if (!mk || mk.busy) return;
+        if (!value) {
+            mk.deal = null;
+            mk.amount = "";
+            mk.error = "";
+            renderMarketSheet({ keepScroll: true });
+            return;
+        }
+        const parts = String(value || "").split(":");
+        const action = parts[0];
+        const resource = parts[1];
+        if ((action !== "buy" && action !== "sell") || !resource) return;
+        if (mk.deal && mk.deal.action === action && mk.deal.resource === resource) {
+            mk.deal = null;
+        } else {
+            mk.deal = { action, resource };
+            mk.amount = "";
+        }
+        mk.error = "";
+        renderMarketSheet({ keepScroll: true });
+        // Прокручиваем шторку так, чтобы карточка сделки (сумма и кнопка) была видна целиком.
+        const dealEl = els.sheetBody.querySelector(".mk-res.open .mk-deal");
+        if (dealEl && typeof dealEl.scrollIntoView === "function") {
+            dealEl.scrollIntoView({ block: "nearest" });
+        }
+    }
+
+    function onDealQuick(kind) {
+        const mk = state.market;
+        if (!mk || !mk.deal || mk.busy) return;
+        const calc = dealCalc(mk, marketInfo(), capitalSector());
+        if (!calc) return;
+        mk.amount = kind === "max" ? String(calc.maxAmount) : String(Number(kind) || 0);
+        mk.error = "";
+        updateDealUi();
+    }
+
+    async function submitDeal() {
+        const mk = state.market;
+        if (!mk || !mk.deal || mk.busy) return;
+        const sector = capitalSector();
+        const calc = dealCalc(mk, marketInfo(), sector);
+        if (!sector || !calc || !calc.can) { updateDealUi(); return; }
+        const d = mk.deal;
+        mk.busy = true;
+        mk.error = "";
+        updateDealUi();
+        let res;
+        try {
+            res = await api.trade(state.auth.initData, {
+                q: sector.q, r: sector.r, resource: d.resource, action: d.action, amount: calc.amount,
+            });
+        } catch (err) {
+            if (state.market !== mk) return;
+            mk.busy = false;
+            mk.error = (err && err.message) || "Не удалось провести сделку. Попробуй ещё раз.";
+            toast(mk.error, "error");
+            updateDealUi();
+            if (err && err.status && err.status !== 401 && err.status !== 500) refreshMarketSilent();
+            return;
+        }
+        applyView(res);
+        if (state.screen === "sector") {
+            const sec = activeSectorDetails();
+            if (sec) applySectorData(sec);
+        }
+        if (state.market !== mk) return;
+        mk.busy = false;
+        mk.deal = null;
+        mk.amount = "";
+        mk.error = "";
+        if (state.sheet && state.sheet.type === "market") renderMarketSheet({ keepScroll: true });
+        const t = res.trade || {};
+        toast((t.action === "buy" ? "Куплено" : "Продано") + ": " + resGenText(t.amount, t.resource) +
+            " за " + fmtAmount(t.gold) + " золота.", "success");
+    }
+
+    function onOfferTo(id) {
+        const mk = state.market;
+        if (!mk || mk.busy || !mk.offer) return;
+        mk.offer.toId = mk.offer.toId === id ? null : id;
+        mk.error = "";
+        renderMarketSheet({ keepScroll: true });
+    }
+
+    function onOfferRes(value) {
+        const mk = state.market;
+        if (!mk || mk.busy || !mk.offer) return;
+        const parts = String(value || "").split(":");
+        const side = parts[0];
+        const key = parts[1];
+        if ((side !== "give" && side !== "want") || !key) return;
+        const o = mk.offer;
+        if (side === "give") {
+            if (o.giveRes !== key) {
+                if (o.wantRes === key) o.wantRes = o.giveRes;
+                o.giveRes = key;
+            }
+        } else if (o.wantRes !== key) {
+            if (o.giveRes === key) o.giveRes = o.wantRes;
+            o.wantRes = key;
+        }
+        mk.error = "";
+        renderMarketSheet({ keepScroll: true });
+    }
+
+    async function submitOffer() {
+        const mk = state.market;
+        if (!mk || !mk.offer || mk.busy) return;
+        const cfg = marketConfig();
+        const sector = capitalSector();
+        const calc = offerCalc(mk, cfg, sector);
+        if (!calc.can) { updateOfferUi(); return; }
+        const o = mk.offer;
+        mk.busy = true;
+        mk.error = "";
+        updateOfferUi();
+        let res;
+        try {
+            res = await api.offers(state.auth.initData, {
+                action: "create",
+                to_country_id: calc.to.id,
+                give: { resource: o.giveRes, amount: calc.gAmt },
+                want: { resource: o.wantRes, amount: calc.wAmt },
+            });
+        } catch (err) {
+            if (state.market !== mk) return;
+            mk.busy = false;
+            mk.error = (err && err.message) || "Не удалось отправить предложение. Попробуй ещё раз.";
+            toast(mk.error, "error");
+            updateOfferUi();
+            if (err && err.status && err.status !== 401 && err.status !== 500) refreshMarketSilent();
+            return;
+        }
+        applyView(res);
+        if (state.screen === "sector") {
+            const sec = activeSectorDetails();
+            if (sec) applySectorData(sec);
+        }
+        if (state.market !== mk) return;
+        mk.busy = false;
+        mk.tab = "offers";
+        mk.error = "";
+        mk.offer = { toId: null, giveRes: "wood", giveAmount: "", wantRes: "gold", wantAmount: "" };
+        if (state.sheet && state.sheet.type === "market") renderMarketSheet();
+        toast(res && res.notified
+            ? "Предложение отправлено — получатель получил уведомление в Telegram."
+            : "Предложение отправлено. Получатель увидит его в игре.", "success");
+    }
+
+    async function respondOffer(offerId, action) {
+        const mk = state.market;
+        if (!mk || mk.busy) return;
+        if (action !== "accept" && action !== "decline" && action !== "cancel") return;
+        mk.busy = true;
+        mk.error = "";
+        renderMarketSheet({ keepScroll: true });
+        let res;
+        try {
+            res = await api.offers(state.auth.initData, { action, offer_id: offerId });
+        } catch (err) {
+            if (state.market !== mk) return;
+            mk.busy = false;
+            const msg = (err && err.message) || "Не удалось выполнить действие. Попробуй ещё раз.";
+            toast(msg, "error");
+            mk.error = msg;
+            renderMarketSheet({ keepScroll: true });
+            if (err && err.status && err.status !== 401 && err.status !== 500) refreshMarketSilent();
+            return;
+        }
+        applyView(res);
+        if (state.screen === "sector") {
+            const sec = activeSectorDetails();
+            if (sec) applySectorData(sec);
+        }
+        if (state.market !== mk) return;
+        mk.busy = false;
+        if (state.sheet && state.sheet.type === "market") renderMarketSheet({ keepScroll: true });
+        toast((res && res.message) || "Готово.", "success");
+    }
+
     // ---------- Шторки и карточки ----------
 
     function showOverlay() {
@@ -935,6 +1672,8 @@
         state.sheet = null;
         state.foundDraft = null;
         state.founding = false;
+        state.market = null;
+        stopMarketPoll();
         if (kind === "biome") state.pendingFree = null;
         els.overlay.classList.add("hidden");
         els.sheetBody.innerHTML = "";
@@ -1150,14 +1889,7 @@
     }
 
     function openHeartSheet() {
-        openInfoSheet({
-            kicker: "Нейтральная земля",
-            title: "Сердце мира",
-            icon: "market",
-            text: "Центр карты и общий дом для всех правителей. Здесь нейтральные купцы всегда готовы к сделке: курс невыгодный, зато торговля доступна каждому.",
-            rows: [["Статус", "Нейтральная земля"], ["Рынок", "Нейтральные купцы"]],
-            note: "Рынок купцов откроется на следующем этапе игры.",
-        });
+        openMarketSheet("merchants");
     }
 
     function openNeighborSheet(sector) {
@@ -1178,7 +1910,7 @@
             color: owner.color || "#8a9bb0",
             text: "Чужая земля под туманом. Её жители не раскрывают своих тайн.",
             rows,
-            note: "Туман рассеивается только над землями, которыми владеешь ты. Дипломатия, торговля и войны появятся на следующих этапах.",
+            note: "Туман рассеивается только над землями, которыми владеешь ты. Торговать с другими странами можно через «Сердце мира» → «Сделки». Дипломатия, союзы и войны появятся на следующих этапах.",
             noteClass: "fog",
         });
     }
@@ -1260,16 +1992,65 @@
             if (t.closest("#biome-confirm")) { confirmBiome(); return; }
             if (t.closest("#found-submit")) { submitFound(); return; }
             if (t.closest("#found-back")) { closeSheet(); return; }
+            // Рынок и сделки (этап 5)
+            const mkTab = t.closest("[data-mk-tab]");
+            if (mkTab) { onMarketTab(mkTab.getAttribute("data-mk-tab")); return; }
+            const mkDeal = t.closest("[data-mk-deal]");
+            if (mkDeal) { onDealPick(mkDeal.getAttribute("data-mk-deal")); return; }
+            if (t.closest("[data-mk-deal-close]")) { onDealPick(""); return; }
+            const mkQuick = t.closest("[data-mk-quick]");
+            if (mkQuick) { onDealQuick(mkQuick.getAttribute("data-mk-quick")); return; }
+            if (t.closest("#mk-deal-submit")) { submitDeal(); return; }
+            const mkTo = t.closest("[data-mk-to]");
+            if (mkTo) { onOfferTo(Number(mkTo.getAttribute("data-mk-to"))); return; }
+            const mkRes = t.closest("[data-mk-res]");
+            if (mkRes) { onOfferRes(mkRes.getAttribute("data-mk-res")); return; }
+            if (t.closest("#mk-offer-submit")) { submitOffer(); return; }
+            const mkOffer = t.closest("[data-mk-offer]");
+            if (mkOffer) {
+                const parts = String(mkOffer.getAttribute("data-mk-offer")).split(":");
+                respondOffer(Number(parts[1]), parts[0]);
+                return;
+            }
             const act = t.closest("[data-action]");
             if (act && act.getAttribute("data-action") === "close") closeSheet();
         });
         els.sheetBody.addEventListener("input", (e) => {
-            if (e.target && e.target.id === "country-name") onFoundInput(e.target.value);
+            const t = e.target;
+            if (!t) return;
+            if (t.id === "country-name") { onFoundInput(t.value); return; }
+            const mk = state.market;
+            if (!mk) return;
+            if (t.id === "mk-amount" && mk.deal) {
+                mk.amount = t.value;
+                mk.error = "";
+                updateDealUi();
+            } else if (t.id === "mk-offer-give-amount" && mk.offer) {
+                mk.offer.giveAmount = t.value;
+                mk.error = "";
+                updateOfferUi();
+            } else if (t.id === "mk-offer-want-amount" && mk.offer) {
+                mk.offer.wantAmount = t.value;
+                mk.error = "";
+                updateOfferUi();
+            }
         });
         els.sheetBody.addEventListener("keydown", (e) => {
-            if (e.target && e.target.id === "country-name" && e.key === "Enter") {
+            if (!e.target || e.key !== "Enter") return;
+            const id = e.target.id;
+            if (id === "country-name") {
                 e.preventDefault();
                 submitFound();
+            } else if (id === "mk-amount") {
+                e.preventDefault();
+                submitDeal();
+            } else if (id === "mk-offer-give-amount") {
+                e.preventDefault();
+                const w = $("mk-offer-want-amount");
+                if (w) w.focus();
+            } else if (id === "mk-offer-want-amount") {
+                e.preventDefault();
+                submitOffer();
             }
         });
 
@@ -1279,6 +2060,9 @@
             if (document.hidden) return;
             if (state.screen === "world") refreshWorldSilent();
             else if (state.screen === "sector") refreshSectorSilent();
+            if (state.sheet && state.sheet.type === "market" && state.market && !state.market.busy) {
+                refreshMarketSilent();
+            }
         });
     }
 

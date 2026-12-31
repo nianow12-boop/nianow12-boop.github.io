@@ -26,6 +26,8 @@
         map: '<path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 4v14M15 6v14" stroke="currentColor" stroke-width="1.8"/>',
         clock: '<circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.2V12l3.2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
         trash: '<path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.9 12.2h9.2L17.5 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M10 10.6v5.2M14 10.6v5.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+        swap: '<path d="M4 8.5h14.5M14.5 4.5l4 4-4 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 15.5H5.5M9.5 11.5l-4 4 4 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+        clockPlus: '<circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.6V12l2.8 1.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     };
 
     // Иконки зданий: одни и те же фигуры для DOM (SVG) и канваса (Path2D).
@@ -68,6 +70,14 @@
             ["stroke", "M5.4 10.4v9.8h13.2v-9.8"],
             ["stroke", "M10 20.2v-5.4h4v5.4"],
             ["fill", "M7.8 12.8h2.4v2.2H7.8z"],
+        ],
+        guild: [
+            ["stroke", "M12 4.2v16.3"],
+            ["fill", "M12 2.2a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4Z"],
+            ["stroke", "M5 7.4h14"],
+            ["stroke", "M5 7.4 2.4 13.6a3.1 3.1 0 0 0 5.2 0L5 7.4Z"],
+            ["stroke", "M19 7.4l-2.6 6.2a3.1 3.1 0 0 0 5.2 0L19 7.4Z"],
+            ["stroke", "M8.2 20.5h7.6"],
         ],
     };
 

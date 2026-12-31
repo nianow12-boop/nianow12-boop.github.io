@@ -1,0 +1,652 @@
+/* Торговля (этап 5): шторка «Сердце мира» — купцы, сделки игроков,
+   форма нового предложения. */
+
+/* ---------- Вкладки ---------- */
+
+.mk-tabs {
+    display: flex;
+    gap: 6px;
+    padding: 4px;
+    margin-bottom: 12px;
+    border-radius: 14px;
+    background: rgba(3, 11, 18, 0.5);
+    border: 1px solid rgba(160, 205, 230, 0.12);
+}
+
+.mk-tab {
+    flex: 1 1 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 38px;
+    padding: 0 8px;
+    border-radius: 11px;
+    font-size: 13px;
+    font-weight: 800;
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.mk-tab:active { transform: scale(0.985); }
+.mk-tab.active {
+    color: #201604;
+    background: linear-gradient(180deg, #ffe08a, #e9b84a);
+    border-color: rgba(255, 255, 255, 0.35);
+    box-shadow: 0 4px 12px rgba(231, 181, 73, 0.2);
+}
+
+.mk-badge {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    display: inline-grid;
+    place-items: center;
+    font-size: 10.5px;
+    font-weight: 800;
+    line-height: 1;
+    color: #2a0d08;
+    background: #ff9d8a;
+}
+.mk-tab.active .mk-badge { color: #ffe08a; background: #201604; }
+
+/* ---------- Карточка рынка ---------- */
+
+.mk-status {
+    padding: 11px 12px;
+    border-radius: 15px;
+    background: linear-gradient(160deg, rgba(127, 227, 255, 0.09), rgba(127, 227, 255, 0.02)), rgba(3, 11, 18, 0.42);
+    border: 1px solid rgba(127, 227, 255, 0.18);
+}
+.mk-status.guild {
+    border-color: rgba(255, 214, 102, 0.3);
+    background: linear-gradient(160deg, rgba(255, 214, 102, 0.11), rgba(127, 227, 255, 0.03)), rgba(3, 11, 18, 0.42);
+}
+.mk-status-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.mk-tier {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #9fe6ff;
+}
+.mk-status.guild .mk-tier { color: var(--gold); }
+.mk-tier .ico { flex: 0 0 auto; }
+.mk-limit-label {
+    font-size: 12px;
+    color: #d6e7f0;
+    font-variant-numeric: tabular-nums;
+}
+.mk-limit-label b { color: #fff; font-weight: 800; }
+
+.mk-bar {
+    height: 7px;
+    margin-top: 9px;
+    border-radius: 999px;
+    background: rgba(6, 17, 27, 0.75);
+    border: 1px solid rgba(160, 205, 230, 0.13);
+    overflow: hidden;
+}
+.mk-bar i {
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #55c7e6, #9ff0ff);
+    box-shadow: 0 0 10px rgba(127, 227, 255, 0.35);
+    transition: width 0.4s ease;
+}
+.mk-status.guild .mk-bar i {
+    background: linear-gradient(90deg, #ffcf5c, #ffe9a6);
+    box-shadow: 0 0 10px rgba(255, 214, 102, 0.4);
+}
+.mk-status.low .mk-bar i {
+    background: linear-gradient(90deg, #ff8f7a, #ffb8a8);
+    box-shadow: 0 0 10px rgba(255, 130, 110, 0.35);
+}
+.mk-status-sub {
+    margin-top: 7px;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--muted);
+}
+
+.mk-hint {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 9px 11px;
+    border-radius: 12px;
+    font-size: 11.5px;
+    line-height: 1.42;
+    color: #d6e8f2;
+    background: rgba(127, 227, 255, 0.06);
+    border: 1px solid rgba(127, 227, 255, 0.15);
+}
+.mk-hint .ico { flex: 0 0 auto; margin-top: 1px; color: #8fd8ff; }
+.mk-hint.ok { background: rgba(82, 190, 120, 0.1); border-color: rgba(82, 190, 120, 0.28); color: #d5f3df; }
+.mk-hint.ok .ico { color: #9fe6a0; }
+.mk-hint.warn { background: rgba(255, 179, 71, 0.09); border-color: rgba(255, 179, 71, 0.24); color: #f6e3c0; }
+.mk-hint.warn .ico { color: #ffcb6b; }
+.mk-hint.bad { background: rgba(255, 110, 90, 0.1); border-color: rgba(255, 110, 90, 0.25); color: #ffd6cf; }
+.mk-hint.bad .ico { color: #ff9f8f; }
+
+.mk-source {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 8px;
+    padding: 0 2px;
+    font-size: 11.5px;
+    line-height: 1.35;
+    color: var(--muted);
+}
+.mk-source .ico { flex: 0 0 auto; color: var(--gold); }
+.mk-source b { color: #e6f2f8; font-weight: 700; }
+
+/* ---------- Ресурсы и сделка с купцами ---------- */
+
+.mk-res-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.mk-res {
+    border-radius: 15px;
+    padding: 9px 10px 10px;
+    background: rgba(255, 255, 255, 0.038);
+    border: 1px solid rgba(160, 205, 230, 0.13);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.mk-res.open {
+    border-color: rgba(255, 214, 102, 0.5);
+    background: rgba(255, 214, 102, 0.045);
+}
+
+.mk-res-head {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+.mk-res-ico {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    border-radius: 10px;
+    display: grid;
+    place-items: center;
+    color: var(--rc, var(--gold));
+    background: rgba(6, 18, 28, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.mk-res-main { flex: 1 1 auto; min-width: 0; }
+.mk-res-name { font-size: 13.5px; font-weight: 800; line-height: 1.2; }
+.mk-res-have {
+    margin-top: 1px;
+    font-size: 11.5px;
+    line-height: 1.3;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.mk-res-have b { color: #e9f4fa; font-weight: 700; }
+
+.mk-res-btns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+    margin-top: 8px;
+}
+.mk-trade-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    height: 38px;
+    padding: 0 11px;
+    border-radius: 11px;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: transform 0.1s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+.mk-trade-btn:active { transform: scale(0.985); }
+.mk-trade-btn b { font-weight: 700; font-size: 11.5px; opacity: 0.86; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mk-trade-btn.buy {
+    color: #1a1204;
+    background: linear-gradient(180deg, #ffe08a, #e9b84a);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.mk-trade-btn.sell {
+    color: #d9f7e4;
+    background: rgba(82, 190, 120, 0.12);
+    border: 1px solid rgba(82, 190, 120, 0.3);
+}
+.mk-trade-btn.sell b { color: #a9ecc0; }
+.mk-trade-btn.active { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.4), 0 5px 12px rgba(0, 0, 0, 0.3); }
+
+.mk-deal {
+    margin-top: 9px;
+    padding: 10px 10px 11px;
+    border-radius: 13px;
+    background: rgba(3, 11, 18, 0.58);
+    border: 1px solid rgba(160, 205, 230, 0.16);
+}
+.mk-deal-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+.mk-deal-head b { font-size: 12.5px; font-weight: 800; color: #f4f8fb; }
+.mk-deal-head span { font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+.mk-deal-controls {
+    display: flex;
+    gap: 6px;
+    margin-top: 8px;
+}
+.mk-amount {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+    height: 42px;
+    padding: 0 11px;
+    border-radius: 11px;
+    background: rgba(5, 16, 26, 0.8);
+    border: 1.5px solid rgba(160, 205, 230, 0.22);
+    color: var(--ink);
+    font-size: 16px;
+    font-weight: 700;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.mk-amount::placeholder { color: rgba(160, 190, 205, 0.45); font-weight: 500; }
+.mk-amount:focus {
+    border-color: rgba(255, 214, 102, 0.72);
+    box-shadow: 0 0 0 3px rgba(255, 214, 102, 0.12);
+}
+.mk-quick {
+    height: 42px;
+    padding: 0 10px;
+    flex: 0 0 auto;
+    border-radius: 11px;
+    font-size: 12px;
+    font-weight: 800;
+    color: #d7e9f2;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(160, 205, 230, 0.2);
+    cursor: pointer;
+    transition: background-color 0.15s ease, transform 0.1s ease;
+}
+.mk-quick:active { transform: scale(0.96); background: rgba(255, 255, 255, 0.1); }
+
+.mk-summary {
+    margin-top: 8px;
+    font-size: 11.5px;
+    line-height: 1.42;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.mk-summary b { color: #f4f8fb; font-weight: 800; }
+.mk-summary .good { color: #a9ecc0; }
+.mk-summary .bad { color: #ffb0a3; font-weight: 700; }
+.mk-summary .warn { color: #f3c16b; }
+
+.mk-deal-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 9px;
+}
+.mk-deal-actions .btn { height: 42px; font-size: 13px; }
+
+/* ---------- Сделки игроков: списки и карточки ---------- */
+
+.mk-section-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 14px 0 7px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+.mk-section-title:first-child { margin-top: 2px; }
+.mk-count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    letter-spacing: 0;
+    color: #201604;
+    background: var(--gold);
+}
+
+.mk-offer {
+    padding: 10px 11px 11px;
+    border-radius: 15px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(160, 205, 230, 0.14);
+}
+.mk-offer + .mk-offer { margin-top: 8px; }
+.mk-offer.in {
+    background: linear-gradient(160deg, rgba(255, 214, 102, 0.085), rgba(255, 255, 255, 0.03));
+    border-color: rgba(255, 214, 102, 0.26);
+}
+.mk-offer-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.mk-ccy-dot {
+    width: 22px;
+    height: 22px;
+    flex: 0 0 22px;
+    border-radius: 50%;
+    background: linear-gradient(160deg, rgba(255, 255, 255, 0.38), rgba(255, 255, 255, 0) 50%), var(--c, #8a9bb0);
+    border: 1.5px solid rgba(255, 255, 255, 0.35);
+    box-shadow: inset 0 -2px 4px rgba(0, 0, 0, 0.2);
+}
+.mk-offer-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13.5px;
+    font-weight: 800;
+    line-height: 1.25;
+    word-break: break-word;
+}
+.mk-offer-dir {
+    flex: 0 0 auto;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.mk-offer-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 8px;
+}
+.mk-line {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    color: #d6e7f0;
+}
+.mk-line .ico { flex: 0 0 auto; }
+.mk-line.get .ico { color: #9fe6a0; }
+.mk-line.give .ico { color: #ffcb6b; }
+.mk-line b { color: #fff; font-weight: 800; }
+.mk-line span { color: var(--muted); }
+
+.mk-offer-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 9px;
+}
+.mk-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.mk-left .ico { color: #8fa9b9; flex: 0 0 auto; }
+.mk-offer-btns {
+    display: flex;
+    gap: 7px;
+    flex: 0 0 auto;
+    margin-left: auto;
+}
+
+.mk-act {
+    height: 36px;
+    padding: 0 13px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: transform 0.1s ease, opacity 0.15s ease;
+}
+.mk-act:active { transform: scale(0.97); }
+.mk-act:disabled { opacity: 0.55; cursor: default; }
+.mk-act.accept {
+    color: #201604;
+    background: linear-gradient(180deg, #a6f0c1, #6fd596);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+}
+.mk-act.decline {
+    color: #ffd0c7;
+    background: rgba(255, 110, 90, 0.1);
+    border: 1px solid rgba(255, 110, 90, 0.3);
+}
+.mk-act.cancel {
+    color: #d7e9f2;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(160, 205, 230, 0.2);
+}
+
+/* ---------- История сделок ---------- */
+
+.mk-hist {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 12px;
+    background: rgba(3, 11, 18, 0.36);
+    border: 1px solid rgba(160, 205, 230, 0.1);
+    font-size: 12px;
+    line-height: 1.4;
+    color: #cfe0ea;
+}
+.mk-hist + .mk-hist { margin-top: 6px; }
+.mk-hist-dot {
+    width: 9px;
+    height: 9px;
+    flex: 0 0 9px;
+    margin-top: 4px;
+    border-radius: 50%;
+    background: var(--c, #8a9bb0);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.1);
+}
+.mk-hist-main { flex: 1 1 auto; min-width: 0; }
+.mk-hist-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+.mk-hist-name { font-weight: 800; color: #eef7fb; word-break: break-word; }
+.mk-hist-status {
+    flex: 0 0 auto;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--muted);
+}
+.mk-hist-status.accepted { color: #9fe6a0; }
+.mk-hist-status.declined { color: #ffb0a3; }
+.mk-hist-status.expired,
+.mk-hist-status.cancelled { color: #b8c7d2; }
+.mk-hist-sub {
+    margin-top: 2px;
+    font-size: 11.5px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Форма нового предложения ---------- */
+
+.mk-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 32px;
+    padding: 0 10px;
+    margin-bottom: 8px;
+    border-radius: 9px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #cfe3ee;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(160, 205, 230, 0.16);
+    cursor: pointer;
+}
+.mk-back:active { transform: scale(0.97); }
+
+.mk-field { margin-top: 12px; }
+.mk-field:first-of-type { margin-top: 0; }
+.mk-label {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    font-size: 12px;
+    font-weight: 800;
+    color: #cfe3ee;
+}
+.mk-label span {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.mk-label span.bad { color: #ffb0a3; font-weight: 700; }
+
+.mk-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.mk-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 36px;
+    padding: 0 11px;
+    border-radius: 11px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #cfe0ea;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(160, 205, 230, 0.16);
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+.mk-chip:active { transform: scale(0.97); }
+.mk-chip .ico { flex: 0 0 auto; color: var(--rc, #9ab7c8); }
+.mk-chip .mk-ccy-dot { width: 14px; height: 14px; flex-basis: 14px; border-width: 1px; }
+.mk-chip.selected {
+    color: #201604;
+    font-weight: 800;
+    background: linear-gradient(180deg, #ffe08a, #e9b84a);
+    border-color: rgba(255, 255, 255, 0.4);
+}
+.mk-chip.selected .ico { color: #201604; }
+
+.mk-swap-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    margin: 9px auto 0;
+    border-radius: 50%;
+    color: #8fd8ff;
+    background: rgba(127, 227, 255, 0.08);
+    border: 1px solid rgba(127, 227, 255, 0.2);
+}
+
+.mk-note {
+    margin-top: 12px;
+    padding: 9px 11px;
+    border-radius: 12px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #cfe0ea;
+    background: rgba(127, 227, 255, 0.055);
+    border: 1px solid rgba(127, 227, 255, 0.15);
+}
+.mk-note b { color: #eaf5fb; }
+
+/* ---------- Пустые состояния ---------- */
+
+.mk-empty {
+    padding: 13px 12px;
+    border-radius: 14px;
+    text-align: center;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--muted);
+    background: rgba(3, 11, 18, 0.36);
+    border: 1px dashed rgba(160, 205, 230, 0.2);
+}
+.mk-empty b { color: #e7f2f8; }
+
+.mk-empty-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    padding: 14px 8px 4px;
+}
+.mk-empty-ico {
+    width: 54px;
+    height: 54px;
+    border-radius: 17px;
+    display: grid;
+    place-items: center;
+    color: var(--cyan);
+    background: rgba(127, 227, 255, 0.08);
+    border: 1px solid rgba(127, 227, 255, 0.22);
+}
+.mk-empty-title { font-size: 15.5px; font-weight: 800; color: #eef7fb; }
+.mk-empty-text {
+    max-width: 300px;
+    font-size: 12.5px;
+    line-height: 1.48;
+    color: var(--muted);
+}
+
+@media (max-height: 640px) {
+    .mk-tabs { margin-bottom: 9px; }
+    .mk-res { padding: 7px 9px 9px; }
+    .mk-res-ico { width: 30px; height: 30px; flex-basis: 30px; }
+}
